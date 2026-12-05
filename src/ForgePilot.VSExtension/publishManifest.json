@@ -4,9 +4,10 @@
   "identity": {
     "internalName": "ForgePilot"
   },
+  "overview": "overview.md",
   "priceCategory": "free",
-  "publisher": "",
-  "private": true,
+  "publisher": "er-abhishek",
+  "private": false,
   "qna": false,
-  "repo": ""
+  "repo": "https://github.com/asingh0601/forge-pilot"
 }
