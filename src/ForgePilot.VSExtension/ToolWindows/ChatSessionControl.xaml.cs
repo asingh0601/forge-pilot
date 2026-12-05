@@ -96,20 +96,17 @@ public partial class ChatSessionControl : UserControl
             menu.Items.Add(item);
         }
 
-        if (menu.Items.Count > 0)
-        {
-            // ItemContainerStyle targets MenuItem, so a Separator would keep the
-            // native look unless styled explicitly.
-            menu.Items.Add(new Separator { Style = TryFindResource("FpSeparatorStyle") as Style });
-        }
-
-        var newItem = new MenuItem { Header = "New session" };
-        newItem.Click += (_, _) => _sessionListViewModel.NewSessionCommand.Execute(null);
-        menu.Items.Add(newItem);
+        // "New session" used to sit here too. It was removed: the "+" button is
+        // twenty pixels to the right of this one and does exactly the same
+        // thing, so the menu was offering a second door to a room already in
+        // view — and it pushed the list of sessions, which is the only thing
+        // this menu is for, further from the click that opened it.
 
         // Actions on the session that is currently loaded.
         if (_currentSession is not null)
         {
+            // ItemContainerStyle targets MenuItem, so a Separator would keep the
+            // native look unless styled explicitly.
             menu.Items.Add(new Separator { Style = TryFindResource("FpSeparatorStyle") as Style });
 
             // Empties the transcript and the CLI's history but keeps the
@@ -149,10 +146,28 @@ public partial class ChatSessionControl : UserControl
         // to flip while working.
         menu.Items.Add(new Separator { Style = TryFindResource("FpSeparatorStyle") as Style });
 
+        // Signing in must not require failing a turn first. The login banner
+        // only appears after the CLI has already rejected a message, which is
+        // no use to someone who is signed out and looking for the way in.
+        var signInItem = new MenuItem { Header = "Sign in to Claude Code…" };
+        signInItem.Click += (_, _) =>
+        {
+            if (DataContext is ChatSessionViewModel vm && vm.SignInCommand.CanExecute(null))
+            {
+                vm.SignInCommand.Execute(null);
+                StatusInfoText.Text = "Opened the Claude Code sign-in — finish it in the console window, then send a message";
+            }
+        };
+        menu.Items.Add(signInItem);
+
         var completionsItem = new MenuItem
         {
-            Header = "Inline completions",
-            InputGestureText = "Editor",
+            // Says its own scope, because everything above it in this menu is
+            // scoped to one session and this is not. It previously carried
+            // InputGestureText = "Editor", which WPF right-aligns in the column
+            // reserved for keyboard shortcuts — so it read as a key binding
+            // called "Editor" rather than as a note about scope.
+            Header = "Inline completions (editor-wide)",
             IsCheckable = true,
             IsChecked = ForgePilotPackage.CompletionsEnabled
         };

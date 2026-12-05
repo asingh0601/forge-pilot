@@ -135,6 +135,77 @@ html, body {
     scroll-behavior: smooth;
 }
 
+/* ── Empty state ────────────────────────────────────────────────────────
+   A docked panel is tall and narrow, so an empty transcript is a very large
+   expanse of nothing — which is most of what a new session shows and the
+   first thing anyone sees.
+
+   Driven entirely by `:empty` rather than by a message from C#: the host
+   already has four ways to put content in the transcript (add, restore,
+   clear, local message) and a fifth state to keep in sync with all of them
+   is a bug waiting to happen. The selector cannot disagree with the DOM.
+
+   Absolutely positioned because #chat-container is height:100% — a sibling
+   in normal flow would be laid out below the fold and never seen. Clicks
+   pass through so it can never swallow a selection drag. */
+#empty-state {
+    position: absolute;
+    inset: 0;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding: 24px 32px 64px;
+    text-align: center;
+    pointer-events: none;
+    user-select: none;
+}
+
+#chat-container:empty ~ #empty-state { display: flex; }
+
+.es-mark {
+    width: 30px;
+    height: 30px;
+    color: var(--accent);
+    opacity: 0.92;
+}
+
+.es-title {
+    font-size: 14.5px;
+    font-weight: 600;
+    color: var(--text);
+    letter-spacing: -0.01em;
+}
+
+.es-sub {
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: var(--muted);
+    max-width: 300px;
+}
+
+.es-examples {
+    list-style: none;
+    margin: 6px 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    width: 100%;
+    max-width: 300px;
+}
+
+.es-examples li {
+    font-size: 12.5px;
+    line-height: 1.4;
+    color: var(--faint);
+    padding: 7px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+}
+
 /* Centred content column, capped for line length — the Claude desktop app's
    measure.
 
@@ -1717,5 +1788,21 @@ document.addEventListener('DOMContentLoaded', function () {
 </head>
 <body>
 <div id="chat-container"></div>
+<!-- Shown by CSS only while #chat-container is empty. Kept immediately after
+     it so the `:empty ~` sibling selector holds; nothing may be inserted
+     between the two. aria-hidden because it is decoration around an empty
+     log, not content. -->
+<div id="empty-state" aria-hidden="true">
+    <svg class="es-mark" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M12 1.6c.5 0 .9.4.9.9v6.2l3.4-4.9a.9.9 0 0 1 1.5 1l-3.4 4.9 5.4-2.3a.9.9 0 0 1 .7 1.7l-5.4 2.3 5.9.6a.9.9 0 0 1-.2 1.8l-5.9-.6 4.6 3.7a.9.9 0 0 1-1.1 1.4l-4.6-3.7 2.1 5.6a.9.9 0 0 1-1.7.6l-2.1-5.6-2.1 5.6a.9.9 0 0 1-1.7-.6l2.1-5.6-4.6 3.7a.9.9 0 1 1-1.1-1.4l4.6-3.7-5.9.6a.9.9 0 1 1-.2-1.8l5.9-.6-5.4-2.3a.9.9 0 0 1 .7-1.7l5.4 2.3-3.4-4.9a.9.9 0 0 1 1.5-1l3.4 4.9V2.5c0-.5.4-.9.9-.9z"/>
+    </svg>
+    <div class="es-title">Ask Claude about your code</div>
+    <div class="es-sub">Claude Code works in your solution folder — it can read files, make edits and run commands, asking before anything it changes.</div>
+    <ul class="es-examples">
+        <li>Explain how this project is put together</li>
+        <li>Find where a behaviour is implemented</li>
+        <li>Write a test, fix a bug, tidy a file</li>
+    </ul>
+</div>
 </body>
 </html>

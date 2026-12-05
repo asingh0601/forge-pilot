@@ -184,6 +184,55 @@ public class StreamProtocolTests
     public void LooksLikeAuthError_MatchesTheDocumentedMessages(string? text, bool expected)
         => Assert.Equal(expected, ClaudeCliChatService.LooksLikeAuthError(text));
 
+    [Theory]
+    // Copied verbatim from CLI 2.1.220 on a machine whose login had lapsed.
+    // It matches none of the documented phrases — "OAuth session", not "oauth
+    // token" — so the sign-in banner never appeared and the user was left
+    // looking at the raw string with nothing to click.
+    [InlineData("Failed to authenticate: OAuth session expired and could not be refreshed", true)]
+    [InlineData("OAuth session expired", true)]
+    [InlineData("authentication_error", true)]
+    public void LooksLikeAuthError_MatchesTheMessagesSeenInTheWild(string text, bool expected)
+        => Assert.Equal(expected, ClaudeCliChatService.LooksLikeAuthError(text));
+
+    [Theory]
+    // The widened matcher must not start swallowing ordinary failures: each of
+    // these is a real error the user needs to see as an error, not as a
+    // prompt to sign in again.
+    [InlineData("The session file could not be read")]
+    [InlineData("Authentication is handled by the proxy")]
+    [InlineData("Build failed: 3 errors")]
+    [InlineData("Request timed out after 60s")]
+    public void LooksLikeAuthError_LeavesOrdinaryFailuresAlone(string text)
+        => Assert.False(ClaudeCliChatService.LooksLikeAuthError(text));
+
+    // ── Session titles ─────────────────────────────────────────────────────
+
+    [Theory]
+    // The CLI writes its own failures to stdout and still exits 0, so a tidy
+    // single line is not evidence of a title. This exact string became a
+    // session's name, and was written to the session index.
+    [InlineData("Failed to authenticate: OAuth session expired and could not be refreshed")]
+    [InlineData("Error: ENOENT: no such file or directory")]
+    [InlineData("Usage: claude [options] [command]")]
+    [InlineData("Unknown option '--nope'")]
+    [InlineData("Cannot read properties of undefined")]
+    [InlineData("Invalid API key")]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void IsUsableTitle_RejectsTheCliReportingAProblem(string title)
+        => Assert.False(ClaudeCliChatService.IsUsableTitle(title));
+
+    [Theory]
+    // False positives cost more than false negatives here, so ordinary titles
+    // that merely contain a rejected word must survive.
+    [InlineData("Fix the failed login redirect")]
+    [InlineData("Investigate an invalid cache key")]
+    [InlineData("Add error handling to the parser")]
+    [InlineData("Rename SessionStore")]
+    public void IsUsableTitle_KeepsRealTitles(string title)
+        => Assert.True(ClaudeCliChatService.IsUsableTitle(title));
+
     // ── The init event ─────────────────────────────────────────────────────
 
     [Fact]

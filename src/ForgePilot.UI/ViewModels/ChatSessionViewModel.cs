@@ -851,6 +851,25 @@ public partial class ChatSessionViewModel : ObservableObject, IDisposable
         catch (Exception ex) { _logger.LogError(ex, "[VM] Stop: permissionBroker.CancelAllPending failed"); }
     }
 
+    /// <summary>
+    /// Opens the CLI's interactive login.
+    ///
+    /// <para>The banner raised by <see cref="OnChatServiceLoginRequired"/> can
+    /// only appear once a turn has already failed, which is the wrong way
+    /// round for someone who is signed out: they have to send a message, wait,
+    /// and read an error before the panel offers them any way to fix it. This
+    /// command makes signing in reachable at any time, without a failed turn
+    /// first.</para>
+    /// </summary>
+    [RelayCommand]
+    private void SignIn()
+    {
+        // Clear any login banner already up, so the two routes to the same
+        // action cannot leave a stale banner behind.
+        if (ActiveBanner is LoginBannerViewModel) ActiveBanner = null;
+        _chatService?.LaunchLogin();
+    }
+
     [RelayCommand]
     private void Clear()
     {

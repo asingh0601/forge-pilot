@@ -999,8 +999,18 @@ public sealed class ClaudeCliChatService : IChatService, IDisposable
             await Task.Run(() => process.WaitForExit(), cancellationToken).ConfigureAwait(false);
 
             var title = SanitizeTitle(result);
-            if (!string.IsNullOrWhiteSpace(title))
+
+            // The CLI prints its own failures to stdout and still exits 0 — an
+            // expired login returns "Failed to authenticate: OAuth session
+            // expired…", which is a perfectly well-shaped single line. Without
+            // this check that string becomes the session's name, is written to
+            // the session index, and stays there after the login is fixed.
+            if (!string.IsNullOrWhiteSpace(title) && IsUsableTitle(title))
                 return title;
+
+            _logger.LogWarning(
+                "[ClaudeCli] Title generation returned something that is not a title, using fallback: {Title}",
+                title);
         }
         catch (Exception ex)
         {
@@ -1010,6 +1020,51 @@ public sealed class ClaudeCliChatService : IChatService, IDisposable
         var fallback = userMessage.Split('\n')[0].TrimStart('#', ' ', '-');
         return fallback.Length <= 50 ? fallback : fallback.Substring(0, 50) + "…";
     }
+
+    /// <summary>
+    /// Whether a sanitised line is plausibly a title rather than the CLI
+    /// reporting a problem.
+    ///
+    /// <para>Needed because the CLI writes its own errors to stdout and exits
+    /// 0, so neither the exit code nor <see cref="SanitizeTitle"/> catches
+    /// them: "Failed to authenticate: OAuth session expired and could not be
+    /// refreshed" is a single tidy line of the right length. A title is shown
+    /// in the session list and written to the index, so a wrong one outlives
+    /// the condition that produced it.</para>
+    ///
+    /// <para>Deliberately a short prefix list rather than anything clever. The
+    /// cost of a false negative is a fallback title taken from the user's own
+    /// first line, which is a perfectly good title; the cost of a false
+    /// positive is a session permanently named after an error.</para>
+    /// </summary>
+    internal static bool IsUsableTitle(string title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return false;
+        if (LooksLikeAuthError(title)) return false;
+
+        var t = title.TrimStart();
+        foreach (var prefix in TitleRejectPrefixes)
+        {
+            if (t.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+        }
+
+        return true;
+    }
+
+    private static readonly string[] TitleRejectPrefixes =
+    {
+        "error",      // "Error:", "Error -", "Errors "
+        "failed",
+        "usage:",     // argument parsing fell over
+        "unknown option",
+        "command not found",
+        "cannot ",
+        "could not ",
+        "unable to ",
+        "invalid ",
+        "warning:",
+        "traceback",
+    };
 
     // Defense-in-depth: even with a hardened prompt, the model can occasionally
     // return multi-line action descriptions. Collapse to a single clean line
@@ -1175,19 +1230,41 @@ public sealed class ClaudeCliChatService : IChatService, IDisposable
             ? cost.GetDecimal()
             : null;
 
+    /// <summary>
+    /// Whether a failure is "you need to sign in again" rather than a real
+    /// error. Getting this wrong is expensive in one direction only: a missed
+    /// match shows a dead red chip with the raw text in it and no way to act,
+    /// which is precisely the state a signed-out user is stuck in.
+    ///
+    /// The documented list was not enough. Observed live from CLI 2.1.220:
+    /// <c>Failed to authenticate: OAuth session expired and could not be
+    /// refreshed</c> — which matches none of the documented phrases, because
+    /// they say "oauth token" and this says "OAuth session". So the phrases
+    /// below are a mix of the documented ones and ones seen in the wild; when
+    /// another turns up, add it here rather than widening a match to something
+    /// vague like "auth", which would swallow ordinary failures.
+    /// </summary>
     internal static bool LooksLikeAuthError(string? text)
     {
         if (string.IsNullOrEmpty(text)) return false;
         var t = text!.ToLowerInvariant();
-        // Phrases pulled verbatim from the documented messages at
-        // https://code.claude.com/docs/en/errors (Authentication errors section).
+
+        // Documented at https://code.claude.com/docs/en/errors
+        // (Authentication errors section).
         return t.Contains("please run /login")
             || t.Contains("not logged in")
             || t.Contains("invalid api key")
             || t.Contains("oauth token")
             || t.Contains("does not meet scope requirement")
             || t.Contains("disabled organization")
-            || t.Contains("api error: 401");
+            || t.Contains("api error: 401")
+
+            // Observed, not documented.
+            || t.Contains("failed to authenticate")
+            || t.Contains("oauth session expired")
+            || t.Contains("session expired")
+            || t.Contains("could not be refreshed")
+            || t.Contains("authentication_error");
     }
 
     public void Dispose() => _host.Dispose();
