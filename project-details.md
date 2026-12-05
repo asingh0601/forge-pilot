@@ -690,8 +690,41 @@ the transcript, so the history survives a restart.
 
 ## 13. Open items
 
-- Published as `er-abhishek.forge-pilot-1`. Publishing a new build is a manual
-  step with the owner's credentials; the build only produces the `.vsix`.
+- Published as `er-abhishek.forge-pilot-1`. The build only produces the
+  `.vsix`; publishing is a manual step with the owner's credentials.
+
+  **Publish through the Marketplace web UI, not `VsixPublisher.exe`.** The CLI
+  needs an Azure DevOps personal access token, and that route is going away:
+  Microsoft's PAT documentation says global PATs stop working on 2026-12-01 in
+  one section and 2027-01-27 in another, contradicting itself on the same page.
+  The web flow needs no token at all — sign in at
+  <https://marketplace.visualstudio.com/vs> with the Microsoft account, pick
+  **Publish extensions**, then the publisher, then the extension's three-dots
+  menu → **Edit** → the pencil icon beside the existing VSIX → the new file →
+  **Save & Upload**.
+
+  Uploading does **not** publish. The extension stays unlisted until you
+  right-click it on the manage page and choose **Make Public**, and nothing
+  warns you that you skipped it — the symptom is a version nobody can see.
+
+  `publishManifest.json` is only read by the `VsixPublisher.exe` route; the web
+  UI autopopulates from `source.extension.vsixmanifest`. It is kept correct
+  anyway, and note the two files disagree on purpose: the vsixmanifest's
+  `Publisher` is the display name ("Abhishek Singh") while the publish
+  manifest's `publisher` must be the publisher **ID** (`er-abhishek`).
+
+  Confirm a publish landed with the public gallery API rather than the web page,
+  which renders too late to read:
+
+  ```
+  POST https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery
+  Accept: application/json;api-version=3.0-preview.1
+  {"filters":[{"criteria":[{"filterType":7,"value":"er-abhishek.forge-pilot-1"}],
+    "pageNumber":1,"pageSize":1}],"flags":914}
+  ```
+
+  A live listing reports `flags: validated, public`; anything else means it is
+  uploaded but not visible.
 - Usage figures, cost and the flyout's live data have been exercised only
   through the init event. A full turn needs a valid CLI login.
 - `tryRenderUsage` renders a `/usage` answer; a `/cost` answer is plain
