@@ -58,12 +58,28 @@ public sealed class ClaudeCliChatService : IChatService, IDisposable
     public long? GetSessionTokens() => _cumulativeTokens > 0 ? _cumulativeTokens : null;
 
     /// <summary>
+    /// Snapshot of the counters below. A copy rather than a live view: the
+    /// dispatcher thread writes these fields, so handing out anything the
+    /// caller could read later would be a race.
+    /// </summary>
+    public SessionUsage GetUsage() => new()
+    {
+        Turns = _turnCount,
+        InputTokens = _inputTokens,
+        OutputTokens = _outputTokens,
+        CacheWriteTokens = _cacheWriteTokens,
+        CacheReadTokens = _cacheReadTokens,
+        ContextTokens = _cumulativeTokens,
+        TotalCostUsd = _cumulativeCostUsd > 0 ? _cumulativeCostUsd : null,
+    };
+
+    /// <summary>
     /// Pulls token counts out of a result event's <c>usage</c> object.
     ///
     /// Every field is optional — the CLI's usage shape has changed before, and
     /// unknown or missing keys are ignored rather than throwing mid-turn.
     /// </summary>
-    private void AccumulateUsage(JsonElement evt)
+    internal void AccumulateUsage(JsonElement evt)
     {
         if (!evt.TryGetProperty("usage", out var usage) || usage.ValueKind != JsonValueKind.Object)
             return;
@@ -335,18 +351,106 @@ public sealed class ClaudeCliChatService : IChatService, IDisposable
                 catch (Exception ex) { _logger.LogWarning(ex, "[ClaudeCli] ModelReported handler threw"); }
             }
         }
-        // Diagnostic: dump the available tool names so we can verify whether
-        // AskUserQuestion is registered in headless mode.
-        if (evt.TryGetProperty("tools", out var tools) && tools.ValueKind == JsonValueKind.Array)
+        // Everything else the init event carries. It used to go to the log and
+        // nowhere else, which made "did my MCP server load?" a question you
+        // answered by opening a file in %AppData%.
+        var environment = ParseEnvironment(evt, _activeModel, _cliSessionId);
+        _environment = environment;
+
+        _logger.LogInformation(
+            "[ClaudeCli] Session environment: {ToolCount} tools, {CommandCount} commands, " +
+            "{ServerCount} MCP servers ({Servers})",
+            environment.Tools.Count,
+            environment.SlashCommands.Count,
+            environment.McpServers.Count,
+            environment.McpServers.Count == 0
+                ? "none"
+                : string.Join(", ", environment.McpServers.Select(s => $"{s.Name}={s.Status}")));
+
+        try { EnvironmentReported?.Invoke(environment); }
+        catch (Exception ex) { _logger.LogWarning(ex, "[ClaudeCli] EnvironmentReported handler threw"); }
+    }
+
+    /// <summary>
+    /// Reads the <c>init</c> event into a <see cref="SessionEnvironment"/>.
+    ///
+    /// Every field is optional and every shape is tolerated: the CLI has
+    /// reported tools as both a string array and an array of objects, and a new
+    /// version adding a field or renaming one must not take a session down.
+    /// Static and internal so the parse can be tested against captured event
+    /// JSON without a CLI.
+    /// </summary>
+    internal static SessionEnvironment ParseEnvironment(
+        JsonElement evt, string? activeModel, string? cliSessionId)
+    {
+        return new SessionEnvironment
         {
+            IsKnown = true,
+            Model = activeModel,
+            CliSessionId = cliSessionId,
+            PermissionMode = ReadString(evt, "permissionMode") ?? ReadString(evt, "permission_mode"),
+            Tools = ReadNames(evt, "tools"),
+            SlashCommands = ReadNames(evt, "slash_commands"),
+            McpServers = ReadServers(evt),
+        };
+
+        static string? ReadString(JsonElement evt, string field)
+            => evt.TryGetProperty(field, out var v) && v.ValueKind == JsonValueKind.String
+                ? v.GetString()
+                : null;
+
+        // Accepts ["Read", ...] and [{ "name": "Read" }, ...] alike.
+        static IReadOnlyList<string> ReadNames(JsonElement evt, string field)
+        {
+            if (!evt.TryGetProperty(field, out var arr) || arr.ValueKind != JsonValueKind.Array)
+                return Array.Empty<string>();
+
             var names = new List<string>();
-            foreach (var t in tools.EnumerateArray())
+            foreach (var item in arr.EnumerateArray())
             {
-                if (t.ValueKind == JsonValueKind.String) names.Add(t.GetString() ?? "");
-                else if (t.ValueKind == JsonValueKind.Object && t.TryGetProperty("name", out var n))
-                    names.Add(n.GetString() ?? "");
+                string? name = item.ValueKind switch
+                {
+                    JsonValueKind.String => item.GetString(),
+                    JsonValueKind.Object when item.TryGetProperty("name", out var n) => n.GetString(),
+                    _ => null
+                };
+
+                if (!string.IsNullOrWhiteSpace(name))
+                    names.Add(name!);
             }
-            _logger.LogInformation("[ClaudeCli] Available tools ({Count}): {Tools}", names.Count, string.Join(", ", names));
+
+            return names;
+        }
+
+        static IReadOnlyList<McpServerInfo> ReadServers(JsonElement evt)
+        {
+            if (!evt.TryGetProperty("mcp_servers", out var arr) || arr.ValueKind != JsonValueKind.Array)
+                return Array.Empty<McpServerInfo>();
+
+            var servers = new List<McpServerInfo>();
+            foreach (var item in arr.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String)
+                {
+                    var bare = item.GetString();
+                    if (!string.IsNullOrWhiteSpace(bare))
+                        servers.Add(new McpServerInfo { Name = bare!, Status = "unknown" });
+                    continue;
+                }
+
+                if (item.ValueKind != JsonValueKind.Object) continue;
+
+                var name = item.TryGetProperty("name", out var n) ? n.GetString() : null;
+                if (string.IsNullOrWhiteSpace(name)) continue;
+
+                var status = item.TryGetProperty("status", out var s) && s.ValueKind == JsonValueKind.String
+                    ? s.GetString()
+                    : null;
+
+                servers.Add(new McpServerInfo { Name = name!, Status = status ?? "unknown" });
+            }
+
+            return servers;
         }
     }
 
@@ -518,7 +622,7 @@ public sealed class ClaudeCliChatService : IChatService, IDisposable
         turn.ToolItem = null;
     }
 
-    private void HandleResultEvent(JsonElement evt)
+    internal void HandleResultEvent(JsonElement evt)
     {
         TurnState? turn;
         lock (_activeTurnLock) { turn = _activeTurn; }
@@ -564,8 +668,9 @@ public sealed class ClaudeCliChatService : IChatService, IDisposable
             //
             // Assigned, not accumulated: the CLI already reports the running
             // session total, so adding it each turn would compound it.
-            if (evt.TryGetProperty("total_cost_usd", out var cost) && cost.ValueKind == JsonValueKind.Number)
-                _cumulativeCostUsd = cost.GetDecimal();
+            var cost = ReadResultCost(evt);
+            if (cost.HasValue)
+                _cumulativeCostUsd = cost.Value;
 
             AccumulateUsage(evt);
 
@@ -942,6 +1047,12 @@ public sealed class ClaudeCliChatService : IChatService, IDisposable
     /// <inheritdoc />
     public string? ActiveModel => _activeModel;
 
+    private SessionEnvironment _environment = new();
+
+    public SessionEnvironment GetEnvironment() => _environment;
+
+    public event Action<SessionEnvironment>? EnvironmentReported;
+
     /// <inheritdoc />
     public event Action<string>? ModelReported;
 
@@ -1050,7 +1161,21 @@ public sealed class ClaudeCliChatService : IChatService, IDisposable
         }
     }
 
-    private static bool LooksLikeAuthError(string? text)
+    /// <summary>
+    /// Reads the session cost off a result event.
+    ///
+    /// Its own function because this field has been got wrong twice: the key
+    /// is <c>total_cost_usd</c> and not <c>cost_usd</c>, and it is the
+    /// <em>running session total</em> — so it is assigned by the caller, never
+    /// added to. Both mistakes are silent: the first reports zero forever, the
+    /// second compounds the total on every turn.
+    /// </summary>
+    internal static decimal? ReadResultCost(JsonElement evt)
+        => evt.TryGetProperty("total_cost_usd", out var cost) && cost.ValueKind == JsonValueKind.Number
+            ? cost.GetDecimal()
+            : null;
+
+    internal static bool LooksLikeAuthError(string? text)
     {
         if (string.IsNullOrEmpty(text)) return false;
         var t = text!.ToLowerInvariant();

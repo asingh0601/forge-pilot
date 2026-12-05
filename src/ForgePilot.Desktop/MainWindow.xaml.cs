@@ -41,7 +41,43 @@ public partial class MainWindow : Window
         // was dropped from the solution. The banner DataTemplates land here
         // once the banner views move into ForgePilot.UI.
 
+        // Repo bar above the composer. The harness host builds the same control
+        // the tool window uses, so looking at it here is looking at the real
+        // thing rather than at a stand-in.
+        _repoBar = new RepoBarViewModel(viewModel.WorkingDirectory);
+        RepoBar.DataContext = _repoBar;
+
+        // Kicked off here rather than left to the control's Loaded handler.
+        // Loaded only fires for an element attached to a presentation source,
+        // so a window rendered off-screen — the --render harness — would never
+        // have drawn the bar at all.
+        _repoBar.Refresh();
+
+        viewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ChatSessionViewModel.IsBusy) && !viewModel.IsBusy)
+                _repoBar.Refresh();
+        };
+
+        Closed += (_, _) => _repoBar.Dispose();
+
         Loaded += (_, _) => InputTextBox.Focus();
+    }
+
+    private readonly RepoBarViewModel _repoBar;
+
+    private void SessionInfoButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (SessionInfoPopup.IsOpen)
+        {
+            SessionInfoPopup.IsOpen = false;
+            return;
+        }
+
+        if (DataContext is ChatSessionViewModel vm)
+            vm.Info.RefreshFireAndForget();
+
+        SessionInfoPopup.IsOpen = true;
     }
 
     /// <summary>

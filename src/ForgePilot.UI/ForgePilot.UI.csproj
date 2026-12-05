@@ -13,20 +13,31 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!--
+      Held at 8.4.0. 8.4.2 raises its floor for Microsoft.Bcl.AsyncInterfaces
+      to 10.0.1, which overrides the strict [10.0.0] pin below and lands the
+      VSIX with two assembly versions of it (MSB3277). The pin is not
+      fussiness — see the note on the pin itself — and the toolkit's patch
+      brings nothing this project uses. Revisit when VS's own floor moves.
+    -->
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3240.44" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
     <!--
       Strict-pin to [10.0.0] — the .NET 10 GA floor. See
       ForgePilot.VSExtension.csproj and AssemblyResolveBootstrap.cs for
       the full rationale.
     -->
     <PackageReference Include="Microsoft.Extensions.Options" Version="[10.0.0]" />
-    <PackageReference Include="PolySharp" Version="1.15.0" PrivateAssets="all" />
+    <PackageReference Include="PolySharp" Version="1.17.1" PrivateAssets="all" />
     <PackageReference Include="System.Text.Json" Version="[10.0.0]" />
   </ItemGroup>
 
   <ItemGroup>
     <EmbeddedResource Include="Assets\showdown.min.js" />
+    <!-- Syntax highlighting for transcript code blocks. Vendored, not fetched:
+         the transcript is served through NavigateToString, which has no
+         network identity. Refresh with assets\vendor-highlight.ps1. -->
+    <EmbeddedResource Include="Assets\highlight.min.js" />
     <EmbeddedResource Include="Assets\chat-template.html" />
   </ItemGroup>
 

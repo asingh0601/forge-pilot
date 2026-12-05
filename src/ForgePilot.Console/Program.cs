@@ -23,6 +23,16 @@ if (args.Length > 0 && args[0].Equals("--complete", StringComparison.OrdinalIgno
     return await CompletionHarness.RunAsync(args.Skip(1).ToArray());
 }
 
+// Repo-bar harness: prints exactly what the bar above the composer would
+// show for a directory. The bar's own correctness is mostly in how git's
+// output is parsed, and the parse is only interesting against real
+// repositories — a detached HEAD, a fork remote, an SSH URL, no upstream.
+// The unit tests cover the parsers; this covers the eight invocations.
+if (args.Length > 0 && args[0].Equals("--git", StringComparison.OrdinalIgnoreCase))
+{
+    return await GitHarness.RunAsync(args.Skip(1).ToArray());
+}
+
 try
 {
     var workingDir = args.Length > 0 ? args[0] : Environment.CurrentDirectory;

@@ -12,7 +12,8 @@ namespace ForgePilot.Services.ClaudeCli;
 ///   {"type":"assistant","message":{...},  "session_id":"..."}
 ///   {"type":"user",    "message":{...},  "session_id":"..."}
 ///   {"type":"result",  "subtype":"success|error", "result":"...", "session_id":"...",
-///        "cost_usd":0.005, "is_error":false, "duration_ms":3500, "num_turns":1}
+///        "total_cost_usd":0.005, "usage":{...}, "is_error":false,
+///        "duration_ms":3500, "num_turns":1}
 /// </summary>
 public sealed class ClaudeCliStreamEvent
 {
@@ -43,8 +44,11 @@ public sealed class ClaudeCliStreamEvent
     [JsonPropertyName("result")]
     public string? Result { get; set; }
 
-    [JsonPropertyName("cost_usd")]
-    public decimal? CostUsd { get; set; }
+    // There is no "cost_usd" on the result event. A property for it sat here
+    // for a long time, always deserializing to null, while the comment above
+    // documented it as the cost field — which is how the chat service came to
+    // look for the wrong key and report zero for a whole session. The field is
+    // "total_cost_usd", and ClaudeCliChatService.ReadResultCost reads it.
 
     [JsonPropertyName("is_error")]
     public bool? IsError { get; set; }

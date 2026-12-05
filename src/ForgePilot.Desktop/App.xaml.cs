@@ -24,6 +24,15 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        // Chrome screenshot mode. Handled before anything else starts, because
+        // it must not build a host, start a CLI, or put a window on screen.
+        if (e.Args.Length > 0 && e.Args[0].Equals("--render", StringComparison.OrdinalIgnoreCase))
+        {
+            var code = RenderHarness.Run(e.Args);
+            Shutdown(code);
+            return;
+        }
+
         // Must run before the first window is constructed — the Cd* brushes are
         // resolved with DynamicResource, but a window built against an empty
         // resource dictionary renders unstyled for a frame.

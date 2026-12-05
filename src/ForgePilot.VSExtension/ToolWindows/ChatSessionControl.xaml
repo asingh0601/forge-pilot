@@ -477,6 +477,35 @@
                                         Click="ModeChip_Click"
                                         Content="{Binding ModeLabel}"
                                         ToolTip="Permission mode — how much Claude may do without asking"/>
+
+                                <!-- Session info: MCP connectors, slash commands,
+                                     usage and history. A single flyout rather than
+                                     four chips, because none of it is something you
+                                     change — it is all something you check. -->
+                                <Button x:Name="SessionInfoButton"
+                                        Style="{StaticResource IconButtonStyle}"
+                                        Click="SessionInfoButton_Click"
+                                        ToolTip="Session details — MCP servers, slash commands, plugins and usage">
+                                    <Canvas Width="14" Height="14" SnapsToDevicePixels="True">
+                                        <Ellipse Width="12" Height="12" Canvas.Left="1" Canvas.Top="1"
+                                                 Stroke="{DynamicResource FpMuted}" StrokeThickness="1.2"/>
+                                        <Ellipse Width="1.8" Height="1.8" Canvas.Left="6.1" Canvas.Top="3.6"
+                                                 Fill="{DynamicResource FpMuted}"/>
+                                        <Path Stroke="{DynamicResource FpMuted}" StrokeThickness="1.4"
+                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                              Data="M 7,6.6 L 7,10.4"/>
+                                    </Canvas>
+                                </Button>
+
+                                <Popup x:Name="SessionInfoPopup"
+                                       PlacementTarget="{Binding ElementName=SessionInfoButton}"
+                                       Placement="Top"
+                                       VerticalOffset="-6"
+                                       StaysOpen="False"
+                                       AllowsTransparency="True"
+                                       PopupAnimation="Fade">
+                                    <controls:SessionInfoControl DataContext="{Binding Info}"/>
+                                </Popup>
                             </StackPanel>
 
                             <TextBlock Grid.Column="1"
@@ -578,6 +607,14 @@
                 </Grid>
             </Grid>
         </Border>
+
+        <!-- Repo bar. Docked after the input area, so it lands immediately
+             above the composer; it collapses itself when the working directory
+             is not a git work tree. Its DataContext is set in Initialize, not
+             inherited, because it binds to RepoBarViewModel rather than to the
+             session. -->
+        <controls:RepoBarControl DockPanel.Dock="Bottom"
+                                 x:Name="RepoBar"/>
 
         <!-- Banner host: permission / question / login banner. The DataTemplates
              above pick the matching UserControl by VM type. The host collapses

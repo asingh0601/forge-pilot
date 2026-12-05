@@ -40,6 +40,11 @@ public partial class ChatSessionControl : UserControl
     private SessionListViewModel? _sessionListViewModel;
     private SessionInfo? _currentSession;
 
+    // The repo bar's own view model. It belongs to the control rather than to
+    // the session: the bar watches a working directory, and switching sessions
+    // inside one solution does not change that directory.
+    private RepoBarViewModel? _repoBarViewModel;
+
     public ChatSessionControl()
     {
         InitializeComponent();
@@ -439,6 +444,14 @@ public partial class ChatSessionControl : UserControl
         viewModel.MessageCompleted += OnMessageCompleted;
         viewModel.AllCleared += OnAllCleared;
         viewModel.MessagesRestored += OnMessagesRestored;
+        viewModel.PropertyChanged += OnViewModelPropertyChanged;
+
+        AttachRepoBar(viewModel);
+
+        // Project commands come from the workspace's own .claude/commands, so a
+        // cache built for the previous session would advertise commands this one
+        // does not have.
+        _commandCache = null;
 
         // Banner mounting is now driven by the ActiveBanner property on the VM —
         // the BannerHost ContentControl in XAML binds to it and DataTemplates
@@ -468,8 +481,70 @@ public partial class ChatSessionControl : UserControl
         vm.MessageCompleted -= OnMessageCompleted;
         vm.AllCleared -= OnAllCleared;
         vm.MessagesRestored -= OnMessagesRestored;
+        vm.PropertyChanged -= OnViewModelPropertyChanged;
 
         _boundViewModel = null;
+    }
+
+    /// <summary>
+    /// Gives the repo bar a view model for the session's working directory,
+    /// reusing the existing one when the directory has not changed. Reuse
+    /// matters: each view model owns a FileSystemWatcher, and rebuilding one
+    /// per session switch would churn watchers on the same folder.
+    /// </summary>
+    private void AttachRepoBar(ChatSessionViewModel viewModel)
+    {
+        if (_repoBarViewModel is not null &&
+            string.Equals(_repoBarViewModel.WorkingDirectory, viewModel.WorkingDirectory,
+                          StringComparison.OrdinalIgnoreCase))
+        {
+            _repoBarViewModel.Refresh();
+            return;
+        }
+
+        _repoBarViewModel?.Dispose();
+        _repoBarViewModel = new RepoBarViewModel(viewModel.WorkingDirectory);
+        RepoBar.DataContext = _repoBarViewModel;
+        _repoBarViewModel.Refresh();
+    }
+
+    /// <summary>
+    /// Opens the session-info flyout, reading the figures as it opens.
+    ///
+    /// Refreshed on open rather than kept live: the usage history is a read of
+    /// the session index off disk, and doing that after every turn to keep a
+    /// closed popup current is work for nobody.
+    /// </summary>
+    private void SessionInfoButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (SessionInfoPopup.IsOpen)
+        {
+            SessionInfoPopup.IsOpen = false;
+            return;
+        }
+
+        if (DataContext is ChatSessionViewModel vm)
+            _ = vm.Info.RefreshAsync();
+
+        SessionInfoPopup.IsOpen = true;
+    }
+
+    private void OnViewModelPropertyChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        // A turn ending is the moment the diff stat is most likely stale: the
+        // agent has just finished editing files. Cheaper and more reliable than
+        // polling git on a timer.
+        if (e.PropertyName == nameof(ChatSessionViewModel.IsBusy) &&
+            sender is ChatSessionViewModel vm && !vm.IsBusy)
+        {
+            _repoBarViewModel?.Refresh();
+
+            // The same moment is when the CLI's command list first becomes
+            // known: it arrives on the init event of the turn that just ran.
+            // Dropping the cache means the next "/" rebuilds it with the full
+            // list rather than the three local entries.
+            _commandCache = null;
+        }
     }
 
     private void OnMessageAdded(string id, ChatItemType type, ChatMessageData data)
@@ -988,6 +1063,26 @@ public partial class ChatSessionControl : UserControl
         // usable, and would be invisible if only disk-backed ones were listed.
         foreach (var (name, description) in LocalCommands)
             entries.Add(new MentionEntry("/" + name, "/" + name, description, KnownMonikers.Action));
+
+        // Then everything the CLI reported in its init event. That list is the
+        // authority — it covers built-ins, project, user and plugin commands in
+        // one go, where disk discovery sees only the project's own. It is empty
+        // until the first turn, which is why the two sources above still exist.
+        var reported = _boundViewModel?.Info.Commands;
+        if (reported is not null)
+        {
+            var already = new HashSet<string>(
+                entries.Select(e => e.RelativePath), StringComparer.OrdinalIgnoreCase);
+
+            foreach (var command in reported)
+            {
+                if (already.Add(command))
+                {
+                    entries.Add(new MentionEntry(
+                        command, command + " ", "Claude Code command", KnownMonikers.Action));
+                }
+            }
+        }
 
         _commandCache = entries;
 

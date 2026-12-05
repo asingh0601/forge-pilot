@@ -29,7 +29,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.VisualStudio.Extensibility.Sdk" Version="17.14.40608" PrivateAssets="all" />
     <PackageReference Include="Microsoft.VisualStudio.Extensibility.Build" Version="17.14.40608" PrivateAssets="all" />
-    <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="17.14.2120">
+    <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="17.14.2142">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
@@ -86,6 +86,31 @@
       binding in .NET Framework rejects any other patch. Same pin used in
       ForgePilot.Services (transitively brought in from there as well).
     -->
+    <!--
+      Not referenced by any of our code: MessagePack arrives transitively from
+      Microsoft.VisualStudio.Extensibility.Sdk, which asks for 2.5.198 — a
+      version carrying a dozen published advisories (GHSA-hv8m-jj95-wg3x and
+      others, all about deserialising untrusted input). Nothing here hands
+      MessagePack untrusted bytes; it is used by VS's own ServiceHub and
+      StreamJsonRpc plumbing, and VS supplies the assembly at runtime, so the
+      DLL does not end up inside the VSIX (verified by listing the package).
+
+      Pinned anyway, for two reasons. The restore graph is what every audit
+      reads: "dotnet list package" with the vulnerable and include-transitive
+      switches reported 2.5.198 against this project before the pin and reports
+      nothing after it, and an advisory nobody can see is an advisory nobody
+      fixes. And if a
+      future SDK change did start packing it, the version packed would be the
+      fixed one. A direct reference is the only way to float a transitive
+      package forward.
+
+      2.5.307 rather than 3.x: the SDK's own packages are compiled against the
+      2.5 line, and a major bump would be a strong-name binding failure at
+      runtime for exactly the kind of reason documented in the Serilog note
+      below.
+    -->
+    <PackageReference Include="MessagePack" Version="2.5.307" />
+
     <PackageReference Include="Serilog" Version="4.2.0" />
     <PackageReference Include="Serilog.Extensions.Logging" Version="10.0.0" />
     <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />

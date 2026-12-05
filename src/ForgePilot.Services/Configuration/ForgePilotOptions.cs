@@ -62,4 +62,25 @@ public class ForgePilotOptions
     /// the CLI applies its own default.
     /// </summary>
     public int MaxThinkingTokens { get; set; }
+
+    /// <summary>
+    /// Whether the MCP servers the user has configured for Claude Code —
+    /// <c>.mcp.json</c> in the solution folder, and the user- and project-scope
+    /// entries in <c>~/.claude.json</c> — are loaded into Forge Pilot sessions.
+    ///
+    /// On by default, which is a behaviour change: the session used to pass
+    /// <c>--strict-mcp-config</c>, so the only MCP server the CLI ever saw was
+    /// Forge Pilot's own permission helper and every connector the user had set
+    /// up was silently dropped. The original comment called that "preventing
+    /// user-level config from polluting the session", which is the wrong frame:
+    /// a connector someone configured for Claude Code is part of how they work,
+    /// and an agent that cannot reach it is the poorer tool.
+    ///
+    /// The switch stays because an MCP server is third-party code that the CLI
+    /// spawns at startup: one that hangs or prompts can stall a session before
+    /// the first token, and turning it off is then the difference between a
+    /// working window and a dead one. That is the bar for a setting here —
+    /// not "someone might prefer it".
+    /// </summary>
+    public bool EnableUserMcpServers { get; set; } = true;
 }

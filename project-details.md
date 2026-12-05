@@ -29,15 +29,20 @@ session controls and the completion path are this fork's.
 | `ForgePilot.Services` | net472 | CLI process host, chat service, session store, completions |
 | `ForgePilot.Services.McpPermissionServer` | net472 | Stdio MCP server the CLI spawns to ask permission |
 | `ForgePilot.Desktop` | net472 | Standalone WPF host — the fast loop for UI work |
-| `ForgePilot.Console` | net472 | Console host; also the completion latency harness |
+| `ForgePilot.Console` | net472 | Console host; also the completion latency and git harnesses |
+| `ForgePilot.Tests` | net472 | xunit suite over the checkable logic — not shipped in the VSIX |
 
 `ForgePilot.Desktop` and the extension share **everything visual**. UI changes
 should be checked there first — it starts in seconds, where a VS experimental
 instance does not.
 
 `net472` throughout, because that is what the VSSDK requires. This has teeth:
-**`System.Index` and `System.Range` do not exist**, so `x[^1]` and `x[1..]` fail
-to compile. Use `Count - 1` and `Skip`/`Take`.
+**`System.Index` and `System.Range` do not exist** in the framework. PolySharp
+supplies them as source polyfills in the five projects that reference it, so
+`x[^1]` and `x[1..]` compile there — but **`ForgePilot.Tests` has no PolySharp
+reference**, and the error it produces (`CS0518: Predefined type 'System.Index'
+is not defined`) does not name the missing package. Use `Count - 1` and
+`Skip`/`Take` in the test project.
 
 ---
 
@@ -174,6 +179,63 @@ typing `/compact` could execute `/usage`. `CommitMentionSelection` accepts the
 highlight only when it actually completes the typed text; otherwise Enter sends
 the text verbatim. Tab stays completion-only.
 
+### `pre code` inherits inline code's `white-space`
+
+Inline code sets `white-space: nowrap` so a short identifier never breaks
+mid-token. A fenced block inherited it and collapsed onto one horizontally
+scrolling line — which is most of what a coding assistant says. `pre code` must
+set `white-space: pre` explicitly.
+
+### A diff span made `display: block` doubles its line spacing
+
+`.hljs-addition` / `.hljs-deletion` need `display: block` to get a full-width
+colour band. That turns the newline *between* two spans into its own line box
+and the whole diff renders double-spaced. `collapseDiffLineBreaks` strips the
+single-newline text node that follows each coloured span.
+
+Related: `.hljs-addition` was grouped with the string-literal colour rule, so
+added lines were highlighted as strings and `+`/`−` lines carried no diff colour
+at all. The diff colours are their own four CSS variables per theme.
+
+### An untagged fence still has to be detected as a diff
+
+Claude Code frequently emits a diff in a bare ``` fence. `looksLikeUnifiedDiff`
+is deliberately strict — a header (`diff --git`, `@@ … @@`, or `---` plus `+++`),
+or failing that at least two changed lines making up half the content with no
+prose — because a markdown list of `- item` lines is otherwise indistinguishable
+and would render as deletions.
+
+### `Loaded` never fires without a `PresentationSource`
+
+`FrameworkElement.Loaded` is raised when the element is connected to a
+presentation source, not when it is constructed. Anything rendered offscreen
+through `RenderTargetBitmap` (`ForgePilot.Desktop --render`) never gets it, so
+initialisation hung off `Loaded` silently does not run. Kick such work off from
+the constructor or an explicit call instead.
+
+### `CachingCompletionService` has a capacity floor
+
+The constructor does `Math.Max(16, capacity)`. A test — or a caller — that
+passes `capacity: 2` gets 16, and an eviction test written against the requested
+number passes or fails for the wrong reason.
+
+### `ExplicitInvocation` needs a command to reach it
+
+The proposal source handles only `ProposalScenario.ExplicitInvocation`, which
+Visual Studio raises for `Edit.NextSuggestion`. Nothing invokes that by default,
+so the feature was unreachable despite working. `RequestCompletionCommand`
+exists to invoke it and ships a default `Alt+\` binding.
+
+### The `[10.0.0]` strict pins are load-bearing
+
+`Microsoft.Bcl.AsyncInterfaces` and friends are pinned to exactly `[10.0.0]`
+because every VS 2026 patch ships a `10.0.0.x` of them and compiling against the
+floor is what keeps strong-name binding working across the lineup. A package
+bump that raises a *transitive* floor past the pin (CommunityToolkit.Mvvm 8.4.2
+requires `>= 10.0.1`) produces `NU1608` plus `MSB3277`, and the VSIX still
+builds — with two assembly versions in it. `dotnet nuget why <project> <package>`
+names the culprit; guessing does not.
+
 ### `TextBox` styling and `DynamicResource`
 
 Assigning `Foreground` in code outranks the XAML `DynamicResource` and freezes
@@ -186,6 +248,19 @@ set, `ClearValue` to restore.
 executable's stderr with `2>&1` wraps each line in an `ErrorRecord` and can turn
 a successful run into a failure under `$ErrorActionPreference = 'Stop'`.
 
+### Do not write escape-bearing code through a shell heredoc
+
+`chat-template.html` was blanked twice by editing it through a bash heredoc. A
+backslash escape in the content — a JavaScript newline regex, a Windows path in
+a markdown table — arrives in the file as the character it denotes rather than
+as the two characters written. The page then dies with
+`Invalid regular expression: missing /` and the transcript renders blank, with
+no other symptom. Writing *this very paragraph* through a heredoc mangled it
+twice before it was written with an editor instead.
+
+Edit such files with an editor. Where the JavaScript genuinely needs a newline,
+`String.fromCharCode(10)` carries no backslash at all and cannot be mangled.
+
 ---
 
 ## 5. Permissions
@@ -196,8 +271,22 @@ extracted to `%LocalAppData%\ForgePilot\helpers\<hash>\`. The CLI spawns it as a
 stdio MCP server; it connects back over a named pipe with a handshake secret and
 relays each request to `IPermissionBroker`, which raises the in-chat banner.
 
-`--strict-mcp-config` keeps user-level MCP configuration out of the session, so
-the permission tool is the only server in play.
+**MCP servers the user has configured for Claude Code now load.** They used to
+not: `--strict-mcp-config` was passed unconditionally, which restricted the
+session to the generated config and therefore to ForgePilot's own permission
+server. A connector someone has set up for Claude Code is part of how they work,
+and silently dropping it made the panel a worse Claude Code than the terminal.
+
+The flag is now conditional on `ForgePilotOptions.EnableUserMcpServers`
+(default **on**, exposed on the options page). The switch stays because an MCP
+server is third-party code the CLI spawns at startup, and one that hangs stalls
+the session before the first token.
+
+The permission server is still passed in the generated `--mcp-config` either
+way, so `--permission-prompt-tool mcp__ForgePilot__approval_prompt` resolves
+regardless. The init event reports what loaded — `Session environment: N tools,
+M commands, K MCP servers (name=status, …)` in the log — which is the quickest
+way to see whether a user server came up.
 
 `CliPermissionMode` maps to `--permission-mode`:
 
@@ -217,8 +306,16 @@ is sent — naming the mode meant survives the alias being dropped.
 ## 6. Rendering
 
 The transcript is **not WPF**. It is a WebView2 rendering
-`ForgePilot.UI/Assets/chat-template.html` (inline CSS + `showdown`), driven from
-C# through `ExecuteScriptAsync`. That single file carries most of the look.
+`ForgePilot.UI/Assets/chat-template.html` (inline CSS, `showdown.min.js` and
+`highlight.min.js`), driven from C# through `ExecuteScriptAsync`. That single
+file carries most of the look.
+
+Everything is **inlined on purpose**: the page is handed to the WebView with
+`NavigateToString`, which gives it an opaque origin, so a relative path or a CDN
+URL cannot load. `assets/vendor-highlight.ps1` rebuilds `highlight.min.js` —
+cdnjs's "common" bundle omits C#, PowerShell, TypeScript, JSON, YAML, Markdown
+and diff, which between them are most of what a Visual Studio transcript
+contains, so the script concatenates the bundle with those language files.
 
 Structured renderers run before markdown and return `null` to fall through:
 
@@ -263,6 +360,24 @@ generation. The provider therefore keeps one process alive (`--model haiku
 `ProposalScenario.ExplicitInvocation`. `TypeChar` is not handled: a suggestion
 that lands after you have typed past it is worse than none.
 
+Visual Studio raises `ExplicitInvocation` for `Edit.NextSuggestion`, which has
+no default binding — so the whole path was unreachable in a stock install.
+`RequestCompletionCommand` — **Request Claude Completion** on the
+**Extensions** menu — is ForgePilot's own route in, and it does not go through
+VS's inline-completion machinery at all. It carries a default **`Alt+\`**
+shortcut: VS Code binds `editor.action.inlineSuggest.trigger` to it and Copilot
+for Visual Studio uses the same chord, while VS itself ships no `Alt+\`
+binding, so it collides with nothing. `Ctrl+Alt+<key>` was avoided
+deliberately — `Ctrl+Alt` is AltGr on non-US layouts, where it is how a
+backslash is typed in the first place. `EnabledWhen` is
+`EditorContentType("text")`, so the binding is inert where it could do nothing.
+
+It **inserts** rather than drawing ghost text. Ghost text is the editor's to
+draw, and driving it from outside means owning a `SuggestionProviderBase`
+session — a lot of code that cannot be exercised outside a VS instance. A
+completion the user asked for and waited seconds for is one they already
+decided they want, and a single buffer edit is one `Ctrl+Z` to undo.
+
 `--bare` looks like the right flag and is not — it reads auth strictly from
 `ANTHROPIC_API_KEY` and never the OAuth login. `--safe-mode` drops CLAUDE.md,
 MCP, hooks and plugins while explicitly leaving auth intact.
@@ -289,6 +404,33 @@ be.
 | Does the service layer work? | `ForgePilot.Console` — real `ClaudeCliChatService` |
 | Does the UI render? | `ForgePilot.Desktop` |
 | What is completion latency? | `ForgePilot.Console --complete` |
+| What does the repo bar read? | `ForgePilot.Console --git [path]` |
+| What does the chrome look like? | `ForgePilot.Desktop --render <out.png> [light\|dark] [w] [h]` |
+| Does the checkable logic still hold? | `assets/run-tests.ps1` |
+
+`--git` prints every field `GitRepositoryService` resolved plus the elapsed
+time — the eight git invocations take ~440ms on this machine, which is why the
+bar refreshes on events rather than a timer.
+
+`--render` renders `window.Content` into a `RenderTargetBitmap` offscreen. It
+renders the *content*, not the `Window`, because an unshown window has no
+client area to render. It pumps the dispatcher at `DispatcherPriority.Loaded`
+and waits for the repo bar to resolve before capturing. The transcript area
+comes out blank: WebView2 is a hosted native control and does not participate
+in WPF's visual tree. **Do not screen-capture the desktop to see the app** —
+`--render` captures only the app's own visual tree, which is both sufficient
+and the only thing it can see.
+
+`run-tests.ps1` exists for one detail: the suite targets net472, so it runs
+under `vstest.console` rather than `dotnet test`, and vstest does not find the
+xunit adapter for a .NET Framework assembly on its own — the adapter ships in
+the package's `build/net462` folder and is never copied to the output. Without
+`/TestAdapterPath:` the run reports **"No test is available"**, which reads like
+an empty suite rather than a missing adapter.
+
+The suite covers what can be checked without a UI: the stream-protocol
+readers, the completion context and cache, the permission broker's decisions,
+the git parsers, and transcript search. It deliberately does not test WPF.
 
 **`ForgePilot.Console` uses `ConsoleOutputListener` and never touches
 `ChatSessionViewModel`.** It validates the service layer only. A feature working
@@ -352,9 +494,19 @@ original extension.
 the only one that must touch the window as well as the conversation. Everything
 else is forwarded to the CLI, which answers its built-ins in print mode.
 
-The `/` picker advertises `/clear`, `/usage` and `/compact`. That list is
-discoverability, not capability: any other command still works when typed,
-including `/context`, `/model` and anything in `.claude/commands`.
+The `/` picker is built from three sources, merged with duplicates dropped:
+the workspace's own `.claude/commands` and skills (disk discovery), the three
+commands hard-coded in `LocalCommands`, and **every command the CLI reported in
+its init event** — built-ins, user, project and plugin commands, 44 of them on
+this machine. The CLI's list is the authority on what will actually run, but it
+is not known until the first turn, which is why the other two sources remain:
+the picker is useful on a fresh session and complete after one message. The
+cache is dropped when a turn ends and when the session changes.
+
+`/cost` is **not** intercepted, and neither is `/usage`. The session flyout
+shows the same figures, but the CLI's own answers are better — `/usage` reports
+real subscription limits, which are not derivable from the event stream at all.
+Intercepting them only shadowed the real answers with worse local guesses.
 
 `/compact` is narrated (`NarratedCommands`): it can run for a while and prints
 nothing on success, so the status line reads "Compacting…" and a confirmation is
@@ -363,10 +515,62 @@ reply is never duplicated.
 
 ---
 
-## 12. Open items
+## 12. Repo bar and session flyout
 
-- Not published to the Marketplace; needs a publisher ID.
-- Inline completions have no invocation keybinding, so they may be unreachable in
-  practice — see README.
-- Repo/branch bar above the composer (branch, diff stat, Create PR) is designed
-  but not built.
+Two surfaces sit either side of the composer.
+
+### Repo bar
+
+`RepoBarControl` below the composer: branch name, diff stat, and a button that
+opens a pull request. `GitRepositoryService` is **read-only by design** — it
+never commits, pushes or checks out, and the button opens a browser rather than
+creating anything.
+
+`gh` was considered and not used. `gh pr create --web` ends in a browser
+anyway, so `gh` would contribute only base-branch detection, which
+`git symbolic-ref refs/remotes/origin/HEAD` already gives locally; depending on
+a separate tool the user may not have, to reach the same page, buys nothing.
+Where `origin/HEAD` is absent — `git init`-ed repositories never have it —
+`refs/remotes/origin/main` and `.../master` are probed directly.
+
+The button refuses rather than guessing: on the default branch, on a detached
+HEAD, without an `origin`, or on a host whose compare URL is unknown, it
+disables itself and the tooltip says which. A guessed URL that 404s is worse
+than a disabled button that explains itself. GitHub, GitLab and Azure DevOps
+URL shapes are known; on a GitLab remote the button reads **merge request**,
+because a button saying "pull request" that opens a page headed "New merge
+request" is a small lie told to every GitLab user every time.
+
+Refresh is event-driven: a `FileSystemWatcher` on `.git/HEAD` and `.git/index`
+with a 750ms debounce, plus a refresh when a turn ends (the moment the stat is
+most likely stale). Not a timer — the eight git invocations cost ~440ms.
+
+### Session flyout
+
+The ⓘ button next to the composer opens `SessionInfoControl`: **MCP SERVERS**,
+**PLUGINS**, **SLASH COMMANDS**, **THIS SESSION** and **USAGE HISTORY**.
+
+Connectors are merged from two sources: what is configured on disk and what the
+CLI's init event says actually loaded. A server configured but not loaded says
+so, because the failure mode worth surfacing is a connector that silently did
+not come up.
+
+The cost figure is labelled as an **equivalent API price, not a charge** — on a
+subscription no money moves, and a running dollar amount beside a composer is
+read as money leaving an account unless it says otherwise.
+
+Usage per turn is accumulated from the `usage` object on assistant events, and
+the total from `total_cost_usd` on the result event — assigned, not accumulated
+(see §4). It is persisted onto the `SessionEntry` in the same index write as
+the transcript, so the history survives a restart.
+
+---
+
+## 13. Open items
+
+- Published as `er-abhishek.forge-pilot-1`. Publishing a new build is a manual
+  step with the owner's credentials; the build only produces the `.vsix`.
+- Usage figures, cost and the flyout's live data have been exercised only
+  through the init event. A full turn needs a valid CLI login.
+- `tryRenderUsage` renders a `/usage` answer; a `/cost` answer is plain
+  markdown.

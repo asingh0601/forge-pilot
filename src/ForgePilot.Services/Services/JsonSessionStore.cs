@@ -228,6 +228,113 @@ public class JsonSessionStore : ISessionStore
 
     // --- AI Conversation History ---
 
+    /// <summary>
+    /// Scans each session's <c>messages.json</c> for the query.
+    ///
+    /// No index and no cache, on purpose. A transcript is tens of kilobytes and
+    /// a workspace holds a handful of sessions, so the whole scan is a few
+    /// milliseconds of I/O; an index would be another thing to keep in step
+    /// with the transcripts, and a cache another thing to invalidate. The
+    /// caller debounces keystrokes, which is where the real saving is.
+    ///
+    /// Only the fields a person would have read are searched — the message
+    /// text, the tool arguments and the collapsed bodies. Matching the raw
+    /// JSON instead would hit field names and status values and return
+    /// everything.
+    /// </summary>
+    public async Task<IReadOnlyCollection<TranscriptMatch>> SearchTranscriptsAsync(
+        string folderPath, string query, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(query))
+            return Array.Empty<TranscriptMatch>();
+
+        var sessionsRoot = Path.Combine(GetWorkspacePath(folderPath), "sessions");
+        if (!Directory.Exists(sessionsRoot))
+            return Array.Empty<TranscriptMatch>();
+
+        var matches = new List<TranscriptMatch>();
+
+        foreach (var dir in Directory.EnumerateDirectories(sessionsRoot))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (!int.TryParse(Path.GetFileName(dir), out var sessionId))
+                continue;
+
+            var messagesPath = Path.Combine(dir, "messages.json");
+            if (!File.Exists(messagesPath))
+                continue;
+
+            List<PersistedMessage>? messages;
+            try
+            {
+                messages = await ReadJsonAsync<List<PersistedMessage>>(messagesPath)
+                    .ConfigureAwait(false);
+            }
+            catch
+            {
+                // A transcript being appended to right now, or one written by a
+                // newer schema: skip it rather than failing the whole search.
+                continue;
+            }
+
+            if (messages is null)
+                continue;
+
+            // The first hit wins: the snippet is there to say why the session is
+            // in the list, not to enumerate every occurrence.
+            var snippet = messages
+                .Select(m => FirstSnippet(query, m.Content, m.ToolArgs, m.Title, m.Body))
+                .FirstOrDefault(s => s is not null);
+
+            if (snippet is not null)
+                matches.Add(new TranscriptMatch { SessionId = sessionId, Snippet = snippet });
+        }
+
+        return matches;
+
+        static string? FirstSnippet(string needle, params string?[] fields)
+        {
+            foreach (var field in fields)
+            {
+                if (string.IsNullOrEmpty(field)) continue;
+
+                var at = field!.IndexOf(needle, StringComparison.OrdinalIgnoreCase);
+                if (at < 0) continue;
+
+                return ExtractSnippet(field, at, needle.Length);
+            }
+
+            return null;
+        }
+    }
+
+    private const int SnippetContextChars = 40;
+
+    /// <summary>
+    /// Pulls the match and its surroundings out of a message, collapsed to a
+    /// single line.
+    ///
+    /// Whitespace is collapsed because transcript text is markdown: a match
+    /// inside a fenced code block would otherwise drag newlines and indentation
+    /// into a one-line list entry. Internal so it can be tested directly —
+    /// off-by-one errors at the ends of a string are exactly what this kind of
+    /// function gets wrong.
+    /// </summary>
+    internal static string ExtractSnippet(string text, int matchIndex, int matchLength)
+    {
+        var start = Math.Max(0, matchIndex - SnippetContextChars);
+        var end = Math.Min(text.Length, matchIndex + matchLength + SnippetContextChars);
+
+        var slice = text.Substring(start, end - start);
+        slice = System.Text.RegularExpressions.Regex.Replace(slice, @"\s+", " ").Trim();
+
+        if (start > 0) slice = "…" + slice;
+        if (end < text.Length) slice += "…";
+
+        return slice;
+    }
+
     public async Task<string?> GetConversationHistoryAsync(string folderPath, int sessionId)
     {
         var historyPath = Path.Combine(GetSessionDir(folderPath, sessionId), "history.json");

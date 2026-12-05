@@ -27,6 +27,26 @@
     --selection: #43413A;
     --code-bg: #1F1E1D;
 
+    /* Syntax colours. Dark: lifted and desaturated so six token classes can
+       coexist on the near-black well without any one of them shouting. */
+    --code-keyword: #C4A2E8;
+    --code-string:  #9BBF78;
+    --code-number:  #D9A05B;
+    --code-fn:      #7FB3E8;
+    --code-type:    #6FC2B0;
+    --code-attr:    #D98B9E;
+    --code-meta:    #8E8B82;
+
+    /* Diff lines get their own pair rather than borrowing the string and error
+       colours. An added line that is the same green as a string literal, in a
+       diff that also contains string literals, is not a signal. These are a
+       clear green and a clear red, with a tint behind the whole line so the
+       shape of a change is readable without reading the leading character. */
+    --diff-add:     #7FD38A;
+    --diff-add-bg:  rgba(79, 160, 92, 0.14);
+    --diff-del:     #F09090;
+    --diff-del-bg:  rgba(190, 80, 80, 0.14);
+
     /* Segoe UI Variable Text first: it carries proper optical sizing at body
        scale, where plain Segoe UI looks noticeably coarser. */
     --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
@@ -66,6 +86,21 @@
     --error: #A94848;
     --selection: #E3DDD0;
     --code-bg: #F5F4EF;
+
+    /* Light: the same six roles, darkened to hold contrast on the warm
+       paper well rather than simply reusing the dark values. */
+    --code-keyword: #7A3E9D;
+    --code-string:  #3F6B2E;
+    --code-number:  #9A5B14;
+    --code-fn:      #1F5FA8;
+    --code-type:    #1C6B5D;
+    --code-attr:    #9B3A54;
+    --code-meta:    #78756D;
+
+    --diff-add:     #1E6B2C;
+    --diff-add-bg:  rgba(45, 125, 60, 0.12);
+    --diff-del:     #A32020;
+    --diff-del-bg:  rgba(170, 45, 45, 0.10);
 }
 
 * { box-sizing: border-box; }
@@ -100,15 +135,20 @@ html, body {
     scroll-behavior: smooth;
 }
 
-/* Left-anchored content column. Capped for line-length readability, but NOT
-   centred: a centred column in a wide docked panel leaves the conversation
-   floating in the middle of an empty pane with the eye starting nowhere near
-   the left edge. Anchoring left keeps the text where a terminal or an editor
-   puts it, and the cap still stops long lines running edge to edge. */
+/* Centred content column, capped for line length — the Claude desktop app's
+   measure.
+
+   This was left-anchored first, on the reasoning that a centred column in a
+   wide docked panel strands the conversation in the middle of an empty pane.
+   That reasoning only bites above the cap, which the VS dock almost never
+   reaches: at any width below 860px + gutters the two are identical, and the
+   widths where they differ are exactly the ones where a flush-left column
+   leaves a lake of empty space down the right-hand side instead. Centred is
+   what the desktop app does and what reads correctly at both extremes. */
 .msg {
     position: relative;
     max-width: 860px;
-    margin: 0;
+    margin: 0 auto;
     padding: 0 24px var(--space-4);
 }
 
@@ -175,7 +215,9 @@ html, body {
    The cards are still there, one click away. */
 .tool-group {
     max-width: 860px;
-    margin: 0;
+    /* Same measure and centring as .msg, or a run of tool cards would step
+       out of alignment with the prose around it. */
+    margin: 0 auto;
     padding: 0 24px var(--space-4);
 }
 .tool-group-header {
@@ -494,7 +536,109 @@ html, body {
     line-height: 1.62;
     letter-spacing: 0;
     color: var(--text);
+    /* Inline code sets `white-space: nowrap` so a short identifier never
+       breaks mid-token. A fenced block inherited that and collapsed onto one
+       horizontally-scrolling line — which is most of what a coding assistant
+       says. `pre` is the correct value here: keep the newlines, do not wrap. */
+    white-space: pre;
+    font-weight: 400;
 }
+/* ── Code block ─────────────────────────────────────────────────────────
+   A fenced block is a card with its own header, the way the Claude desktop
+   app presents one: language on the left, copy on the right, the code in a
+   well below. The header is what makes a block read as an artefact you can
+   take rather than as prose that happens to be monospaced. */
+.code-card {
+    margin: 0.95em 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    background: var(--code-bg);
+}
+.code-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 10px 6px 13px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    /* The header is a label, not a heading: it should sit below the code in
+       the visual hierarchy, never compete with it. */
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--faint);
+    user-select: none;
+}
+.code-card-lang { font-weight: 600; }
+.code-card-copy {
+    border: none;
+    background: transparent;
+    color: var(--faint);
+    font: inherit;
+    text-transform: none;
+    letter-spacing: 0;
+    font-size: 11.5px;
+    padding: 3px 8px;
+    border-radius: 5px;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+/* Revealed on hover so a wall of code blocks isn't a wall of buttons, but
+   kept permanently visible once used so the confirmation can be read. */
+.code-card:hover .code-card-copy { opacity: 1; }
+.code-card-copy:hover { background: var(--surface-subtle); color: var(--text); }
+.code-card-copy.copied { opacity: 1; color: var(--success); }
+/* Inside a card the block supplies no chrome of its own. */
+.code-card > pre.md-pre {
+    margin: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+}
+
+/* ── Syntax highlighting ────────────────────────────────────────────────
+   highlight.js emits .hljs-* classes; the colours are ours rather than one of
+   its stock themes, so code sits inside Claude's palette instead of importing
+   a second one. Hues are kept few and low-saturation: in a docked panel a
+   rainbow theme is noise, and the job here is to separate structure from
+   content, not to label every token type. */
+.hljs-comment, .hljs-quote { color: var(--faint); font-style: italic; }
+.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-type,
+.hljs-doctag, .hljs-name, .hljs-meta .hljs-keyword { color: var(--code-keyword); }
+.hljs-string, .hljs-regexp, .hljs-attribute,
+.hljs-meta .hljs-string { color: var(--code-string); }
+.hljs-number, .hljs-symbol, .hljs-bullet, .hljs-template-variable { color: var(--code-number); }
+.hljs-title, .hljs-title.function_, .hljs-section, .hljs-selector-id { color: var(--code-fn); }
+.hljs-title.class_, .hljs-class .hljs-title, .hljs-built_in { color: var(--code-type); }
+.hljs-attr, .hljs-variable, .hljs-property, .hljs-params,
+.hljs-selector-attr, .hljs-selector-class, .hljs-selector-pseudo { color: var(--code-attr); }
+.hljs-meta, .hljs-meta .hljs-string { color: var(--code-meta); }
+
+/* Added and removed lines. `display: block` with negative side margins pulls
+   the tint out to the edges of the code well, so a changed line reads as a
+   band rather than as coloured text with a ragged right edge. The padding
+   puts the text back where it was. */
+.hljs-addition {
+    color: var(--diff-add);
+    background: var(--diff-add-bg);
+    display: block;
+    margin: 0 -14px;
+    padding: 0 14px;
+}
+.hljs-deletion {
+    color: var(--diff-del);
+    background: var(--diff-del-bg);
+    display: block;
+    margin: 0 -14px;
+    padding: 0 14px;
+}
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 600; }
+.hljs-link { text-decoration: underline; }
+
 .md-content blockquote {
     border-left: 2px solid var(--border-strong);
     margin: 0.9em 0;
@@ -600,6 +744,7 @@ html, body {
 .md-content > *:last-child { margin-bottom: 0; }
 </style>
 <script>{{SHOWDOWN_JS}}</script>
+<script>{{HIGHLIGHT_JS}}</script>
 <script>
 var converter = new showdown.Converter({
     tables: true,
@@ -637,6 +782,196 @@ var CHEVRON = '▶';
 // File path regex: require the extension to start lowercase, which keeps
 // identifiers like RTR.MobileApp from being linkified as paths.
 var filePathRe = /(?:[A-Za-z]:[\\\/]|\.{0,2}\/|(?=[\w@]))(?:[\w\-\.@]+[\\\/])+[\w\-\.]+\.[a-z][a-zA-Z0-9]{0,9}(?::(\d+)(?:-\d+)?)?/g;
+
+// Language ids showdown puts on a fenced block, mapped to what the header
+// should read. Anything absent is title-cased as-is, so a language we have
+// never heard of still labels itself rather than showing nothing.
+var LANG_LABELS = {
+    cs: 'C#', csharp: 'C#', js: 'JavaScript', javascript: 'JavaScript',
+    ts: 'TypeScript', typescript: 'TypeScript', py: 'Python', python: 'Python',
+    ps1: 'PowerShell', powershell: 'PowerShell', sh: 'Shell', bash: 'Bash',
+    json: 'JSON', xml: 'XML', html: 'HTML', css: 'CSS', sql: 'SQL',
+    yml: 'YAML', yaml: 'YAML', md: 'Markdown', markdown: 'Markdown',
+    diff: 'Diff', ini: 'INI', dockerfile: 'Dockerfile', cpp: 'C++', c: 'C',
+    go: 'Go', rs: 'Rust', rust: 'Rust', java: 'Java', php: 'PHP', rb: 'Ruby',
+    ruby: 'Ruby', plaintext: 'Text', text: 'Text'
+};
+
+/* Turns every fenced block inside `container` into a code card: a header
+   naming the language with a copy button, and highlighted source below.
+
+   Runs once per block — `_fpDecorated` guards it, because streaming re-renders
+   the whole assistant message on each delta and would otherwise nest a card
+   inside a card on every frame. */
+/* True when the text is a unified diff.
+
+   Deliberately strict. A markdown list and a diff both have lines beginning
+   with "-", so a single leading character proves nothing: this wants either a
+   git/unified header, or several +/- lines with no prose in between. Getting
+   it wrong colours an ordinary list red, which is worse than leaving a diff
+   grey. */
+function splitLines(text) {
+    // Split on LF and trim a trailing CR, rather than a /\r?\n/ regex: this
+    // file is written out by tooling that has mangled the escape more than
+    // once, and a broken literal here is a syntax error that takes the whole
+    // transcript script down.
+    var raw = text.split(String.fromCharCode(10));
+    var out = [];
+    for (var i = 0; i < raw.length; i++) {
+        var line = raw[i];
+        if (line.length && line.charCodeAt(line.length - 1) === 13)
+            line = line.substring(0, line.length - 1);
+        out.push(line);
+    }
+    return out;
+}
+
+/* Removes the single newline that follows a block-level +/- line span.
+
+   Called only for diff blocks, and only for a text node that is exactly one
+   newline sitting directly after an addition or deletion span — a blank line
+   inside the diff is two newlines and survives. */
+function collapseDiffLineBreaks(code) {
+    var node = code.firstChild;
+    while (node) {
+        var next = node.nextSibling;
+
+        if (node.nodeType === 3 && node.nodeValue === String.fromCharCode(10)) {
+            var prev = node.previousSibling;
+            if (prev && prev.nodeType === 1 &&
+                (prev.className === 'hljs-addition' || prev.className === 'hljs-deletion')) {
+                code.removeChild(node);
+            }
+        }
+
+        node = next;
+    }
+}
+
+function looksLikeUnifiedDiff(text) {
+    if (!text) return false;
+
+    var lines = splitLines(text);
+    if (lines.length < 2) return false;
+
+    for (var i = 0; i < lines.length; i++) {
+        var line = lines[i];
+        if (line.indexOf('diff --git ') === 0) return true;
+        if (line.indexOf('@@ ') === 0 && line.indexOf(' @@') > 0) return true;
+        if (line.indexOf('--- ') === 0 && i + 1 < lines.length && lines[i + 1].indexOf('+++ ') === 0) return true;
+    }
+
+    // No header: fall back to counting. At least two changed lines, and they
+    // have to be most of what is there — a prose paragraph that happens to
+    // contain a dash does not qualify.
+    var changed = 0, content = 0;
+    for (var j = 0; j < lines.length; j++) {
+        var l = lines[j];
+        if (!l.length) continue;
+        content++;
+        var c = l.charAt(0);
+        if ((c === '+' || c === '-') && l.substring(0, 3) !== '---' && l.substring(0, 3) !== '+++') changed++;
+        else if (c !== ' ') return false;
+    }
+
+    return changed >= 2 && content > 0 && changed >= content / 2;
+}
+
+function decorateCodeBlocks(container) {
+    var pres = container.querySelectorAll('pre');
+    for (var i = 0; i < pres.length; i++) {
+        var pre = pres[i];
+        if (pre._fpDecorated) continue;
+        pre._fpDecorated = true;
+
+        var code = pre.querySelector('code');
+        if (!code) continue;
+
+        pre.classList.add('md-pre');
+
+        // showdown emits class="csharp language-csharp"; take the first token
+        // that is not the "language-" duplicate.
+        var lang = '';
+        var classes = (code.className || '').split(/\s+/);
+        for (var c = 0; c < classes.length; c++) {
+            var cls = classes[c];
+            if (!cls || cls.indexOf('language-') === 0 || cls === 'hljs') continue;
+            lang = cls.toLowerCase();
+            break;
+        }
+
+        // A fence with no language that holds a unified diff is common —
+        // `git diff` pasted into a reply, a Bash result, a fence the model
+        // wrote as ``` rather than ```diff. Without this it renders as grey
+        // plain text and the + and - lines carry no colour at all, which is
+        // the one thing a diff needs.
+        if (!lang && looksLikeUnifiedDiff(code.textContent)) lang = 'diff';
+
+        // Highlighting is best-effort: an unknown language, or a block the
+        // highlighter chokes on, must still render as plain code rather than
+        // taking the whole transcript down.
+        try {
+            if (window.hljs) {
+                if (lang && hljs.getLanguage(lang)) {
+                    code.innerHTML = hljs.highlight(code.textContent, {
+                        language: lang, ignoreIllegals: true
+                    }).value;
+                } else if (!lang) {
+                    var auto = hljs.highlightAuto(code.textContent);
+                    // Auto-detection on a two-line snippet is mostly noise;
+                    // only take it when the highlighter is actually confident.
+                    if (auto.relevance >= 10) {
+                        code.innerHTML = auto.value;
+                        lang = auto.language || '';
+                    }
+                }
+                code.classList.add('hljs');
+
+                // The tint on a changed line needs `display: block` to reach
+                // the edges of the well. That turns the newline between two
+                // such spans into a line box of its own, so every diff came
+                // out double-spaced. Dropping those newlines — and only
+                // those — restores single spacing without touching the
+                // context lines, which are bare text and still need theirs.
+                if (lang === 'diff') collapseDiffLineBreaks(code);
+            }
+        } catch (err) { /* plain code is an acceptable outcome */ }
+
+        var card = document.createElement('div');
+        card.className = 'code-card';
+
+        var head = document.createElement('div');
+        head.className = 'code-card-head';
+
+        var label = document.createElement('span');
+        label.className = 'code-card-lang';
+        label.textContent = LANG_LABELS[lang] || (lang ? lang : 'Code');
+
+        var copy = document.createElement('button');
+        copy.className = 'code-card-copy';
+        copy.type = 'button';
+        copy.textContent = 'Copy';
+        (function (button, source) {
+            button.addEventListener('click', function (e) {
+                e.stopPropagation();
+                copyToClipboard(source.textContent);
+                button.textContent = 'Copied';
+                button.classList.add('copied');
+                setTimeout(function () {
+                    button.textContent = 'Copy';
+                    button.classList.remove('copied');
+                }, 1400);
+            });
+        })(copy, code);
+
+        head.appendChild(label);
+        head.appendChild(copy);
+        card.appendChild(head);
+
+        pre.parentNode.insertBefore(card, pre);
+        card.appendChild(pre);
+    }
+}
 
 function linkifyFilePaths(container) {
     var codes = container.querySelectorAll('code');
@@ -1002,6 +1337,7 @@ function addMessage(id, type, dataJson) {
         uc.className = 'md-content msg-content';
         uc.innerHTML = renderUserMd(data.Content || '');
         linkifyFilePaths(uc);
+        decorateCodeBlocks(uc);
         bubble.appendChild(uc);
         div.appendChild(bubble);
     }
@@ -1012,6 +1348,7 @@ function addMessage(id, type, dataJson) {
         if (data.IsStreaming) ac.classList.add('streaming-cursor');
         ac.innerHTML = renderMd(data.Content || '');
         linkifyFilePaths(ac);
+        decorateCodeBlocks(ac);
         div.appendChild(ac);
     }
     else if (type === 'ToolStep') {
@@ -1136,6 +1473,7 @@ function updateContent(id, contentMarkdown) {
                 } else {
                     mc.innerHTML = type === 'User' ? renderUserMd(contentMarkdown) : renderMd(contentMarkdown);
                     linkifyFilePaths(mc);
+                    decorateCodeBlocks(mc);
                 }
             }
         } else if (type === 'ToolStep' || type === 'Thinking') {
@@ -1177,9 +1515,11 @@ function setBody(id, bodyContent, bodyMode) {
     } else if (bodyMode === 'Html') {
         body.innerHTML = bodyContent;
         linkifyFilePaths(body);
+        decorateCodeBlocks(body);
     } else {
         body.innerHTML = renderMd(bodyContent);
         linkifyFilePaths(body);
+        decorateCodeBlocks(body);
     }
     body.dataset.filled = '1';
 

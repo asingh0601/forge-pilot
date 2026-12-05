@@ -47,6 +47,16 @@ public interface IChatService
     /// </summary>
     long? GetSessionTokens();
 
+    /// <summary>
+    /// The full usage breakdown for this session: turns, the four token
+    /// buckets, context size and cost. Never null; <see cref="SessionUsage.HasData"/>
+    /// is false before the first turn completes.
+    ///
+    /// Exists because the service has always tracked more than the two numbers
+    /// the UI showed, and <c>/cost</c> needs the rest of it.
+    /// </summary>
+    SessionUsage GetUsage();
+
 
     /// <summary>
     /// The model the CLI reported on its last <c>init</c> event, or null before
@@ -65,6 +75,21 @@ public interface IChatService
     /// correct a label it could only guess at until now.
     /// </summary>
     event Action<string>? ModelReported;
+
+    /// <summary>
+    /// What the CLI reported it had available: MCP servers and their status,
+    /// slash commands (built-ins, project commands and plugin commands alike),
+    /// tools, and the permission mode. <see cref="SessionEnvironment.IsKnown"/>
+    /// is false until the CLI has started, which is the first message.
+    /// </summary>
+    SessionEnvironment GetEnvironment();
+
+    /// <summary>
+    /// Raised when a new <c>init</c> event arrives — the first turn, and again
+    /// after any relaunch (a settings change, a recovered crash), since a
+    /// relaunch can resolve a different set of connectors.
+    /// </summary>
+    event Action<SessionEnvironment>? EnvironmentReported;
 
     /// <summary>
     /// Raised when the underlying CLI returned an authentication / login-required

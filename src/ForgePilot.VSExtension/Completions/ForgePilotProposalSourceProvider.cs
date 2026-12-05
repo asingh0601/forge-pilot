@@ -15,9 +15,13 @@ namespace ForgePilot.VSExtension.Completions;
 /// source per text view; one source is cached per view so its debounce and
 /// cancellation state survive between keystrokes.
 ///
-/// Settings and the API key are read fresh on each view rather than captured
-/// once, so toggling completions in Tools > Options takes effect on the next
-/// file opened instead of requiring a restart.
+/// Settings are read fresh on each request rather than captured once, so
+/// toggling completions in Tools > Options takes effect immediately rather
+/// than requiring a restart. There is no API key to read — authentication
+/// belongs to the CLI's own subscription login.
+///
+/// The completion stack itself lives in <see cref="CompletionServiceHost"/>,
+/// shared with the explicit-invocation command.
 /// </summary>
 [Export(typeof(ProposalSourceProviderBase))]
 [Name("ForgePilot Inline Completions")]
@@ -25,9 +29,6 @@ namespace ForgePilot.VSExtension.Completions;
 [ContentType("text")]
 internal sealed class ForgePilotProposalSourceProvider : ProposalSourceProviderBase
 {
-    private static readonly object Gate = new();
-    private static CachingCompletionService? _service;
-
     public override Task<ProposalSourceBase?> GetProposalSourceAsync(
         ITextView view, CancellationToken cancel)
     {
@@ -36,7 +37,7 @@ internal sealed class ForgePilotProposalSourceProvider : ProposalSourceProviderB
             // Deliberately not gated on options.Enabled here: the source is
             // created once per view and would otherwise be absent for every
             // file already open when the user switches completions on.
-            var service = GetOrCreateService();
+            var service = CompletionServiceHost.GetOrCreate();
             if (service is null) return Task.FromResult<ProposalSourceBase?>(null);
 
             // One source per view, kept alive with the view so the debounce
@@ -54,36 +55,6 @@ internal sealed class ForgePilotProposalSourceProvider : ProposalSourceProviderB
             // so failures degrade to "no suggestions" instead.
             System.Diagnostics.Debug.WriteLine($"ForgePilot: proposal source unavailable: {ex}");
             return Task.FromResult<ProposalSourceBase?>(null);
-        }
-    }
-
-    /// <summary>
-    /// Builds the completion stack once per IDE session. The cache lives here
-    /// so it is shared across every open file — the same helper typed in two
-    /// files should cost one request, not two.
-    /// </summary>
-    private static CachingCompletionService? GetOrCreateService()
-    {
-        lock (Gate)
-        {
-            if (_service is null)
-            {
-                var provider = new ClaudeCliCompletionProvider(
-                    ForgePilotOptionsPage.ReadCliOptionsForCompletions(),
-                    ForgePilotOptionsPage.ReadCompletionOptions());
-                _service = new CachingCompletionService(provider);
-            }
-
-            return _service;
-        }
-    }
-
-    /// <summary>Session totals, surfaced in Tools > Options for cost visibility.</summary>
-    internal static (int Requests, int CacheHits) GetUsage()
-    {
-        lock (Gate)
-        {
-            return _service is null ? (0, 0) : (_service.RequestCount, _service.CacheHitCount);
         }
     }
 }

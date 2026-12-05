@@ -75,6 +75,50 @@ public partial class SessionInfo : ObservableObject
 
     partial void OnSessionCostChanged(decimal? value)
         => OnPropertyChanged(nameof(SessionCostDisplay));
+
+    /// <summary>
+    /// Context size as of this session's last completed turn, restored from the
+    /// index. Null for a session that has never completed a turn.
+    /// </summary>
+    [ObservableProperty]
+    private long? _contextTokens;
+
+    /// <summary>Completed turns, restored from the index.</summary>
+    [ObservableProperty]
+    private int? _turnCount;
+
+    /// <summary>
+    /// The second line of a list entry: turns and context, when known. Cost is
+    /// shown separately — it already has its own column.
+    /// </summary>
+    public string UsageDisplay
+    {
+        get
+        {
+            if (!TurnCount.HasValue || TurnCount.Value <= 0)
+                return string.Empty;
+
+            var turns = TurnCount.Value == 1 ? "1 turn" : $"{TurnCount.Value} turns";
+
+            return ContextTokens.HasValue && ContextTokens.Value > 0
+                ? $"{turns} · {FormatTokens(ContextTokens.Value)} context"
+                : turns;
+        }
+    }
+
+    partial void OnContextTokensChanged(long? value) => OnPropertyChanged(nameof(UsageDisplay));
+    partial void OnTurnCountChanged(int? value) => OnPropertyChanged(nameof(UsageDisplay));
+
+    private static string FormatTokens(long tokens)
+        => tokens >= 1000 ? $"{tokens / 1000.0:0.#}k" : tokens.ToString();
+
+    /// <summary>
+    /// Why this session matched the current search, when it matched on
+    /// transcript content rather than on its title. Empty otherwise, which is
+    /// what collapses the snippet row.
+    /// </summary>
+    [ObservableProperty]
+    private string _matchSnippet = "";
 }
 
 public partial class SessionListViewModel : ObservableObject
@@ -101,16 +145,126 @@ public partial class SessionListViewModel : ObservableObject
     /// </summary>
     public event Action<SessionInfo, SessionInfo?>? SessionRemoved;
 
+    /// <summary>
+    /// Session ids whose transcript matched the current query. Empty when the
+    /// query is blank or the scan has not finished yet — the title filter is
+    /// applied immediately and this widens it a moment later, so typing never
+    /// waits on disk.
+    /// </summary>
+    private readonly Dictionary<int, string> _transcriptMatches = new();
+
+    private readonly System.Windows.Threading.DispatcherTimer _searchDebounce;
+    private CancellationTokenSource? _searchCts;
+
     public SessionListViewModel()
     {
         FilteredSessions = CollectionViewSource.GetDefaultView(Sessions);
         FilteredSessions.Filter = obj =>
-            obj is SessionInfo s
-            && (string.IsNullOrWhiteSpace(SearchText)
-                || s.Name.IndexOf(SearchText, StringComparison.OrdinalIgnoreCase) >= 0);
+        {
+            if (obj is not SessionInfo s) return false;
+            if (string.IsNullOrWhiteSpace(SearchText)) return true;
+
+            if (s.Name.IndexOf(SearchText, StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+
+            return s.PersistedId.HasValue && _transcriptMatches.ContainsKey(s.PersistedId.Value);
+        };
+
+        _searchDebounce = new System.Windows.Threading.DispatcherTimer
+        {
+            // Long enough that a typed word costs one scan rather than one per
+            // letter, short enough to feel like part of the keystroke.
+            Interval = TimeSpan.FromMilliseconds(250)
+        };
+        _searchDebounce.Tick += (_, _) =>
+        {
+            _searchDebounce.Stop();
+            _ = RunTranscriptSearchAsync(SearchText);
+        };
     }
 
-    partial void OnSearchTextChanged(string value) => FilteredSessions.Refresh();
+    partial void OnSearchTextChanged(string value)
+    {
+        // Title matches are in memory, so they are applied on the keystroke.
+        // Content matches follow when the scan returns.
+        FilteredSessions.Refresh();
+
+        _searchCts?.Cancel();
+        _searchDebounce.Stop();
+
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            ClearTranscriptMatches();
+            return;
+        }
+
+        // One character matches almost everything, and scanning every
+        // transcript to prove it is wasted work.
+        if (value.Trim().Length < 2)
+        {
+            ClearTranscriptMatches();
+            return;
+        }
+
+        _searchDebounce.Start();
+    }
+
+    private void ClearTranscriptMatches()
+    {
+        if (_transcriptMatches.Count == 0) return;
+
+        _transcriptMatches.Clear();
+        foreach (var session in Sessions)
+            session.MatchSnippet = "";
+
+        FilteredSessions.Refresh();
+    }
+
+    private async Task RunTranscriptSearchAsync(string query)
+    {
+        if (_sessionStore is null || _folderPath is null) return;
+
+        var cts = new CancellationTokenSource();
+        _searchCts?.Cancel();
+        _searchCts = cts;
+
+        try
+        {
+            var matches = await _sessionStore
+                .SearchTranscriptsAsync(_folderPath, query.Trim(), cts.Token)
+                .ConfigureAwait(true);
+
+            // The query moved on while we were reading: this result is for text
+            // the user has already changed, so dropping it is correct.
+            if (cts.IsCancellationRequested || !string.Equals(query, SearchText, StringComparison.Ordinal))
+                return;
+
+            _transcriptMatches.Clear();
+            foreach (var match in matches)
+                _transcriptMatches[match.SessionId] = match.Snippet;
+
+            foreach (var session in Sessions)
+            {
+                session.MatchSnippet =
+                    session.PersistedId.HasValue &&
+                    _transcriptMatches.TryGetValue(session.PersistedId.Value, out var snippet) &&
+                    session.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0
+                        ? snippet
+                        : "";
+            }
+
+            FilteredSessions.Refresh();
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded by a later keystroke.
+        }
+        catch
+        {
+            // Search is an aid, not a feature the panel depends on. A failed
+            // scan leaves the title filter in place.
+        }
+    }
 
     /// <summary>
     /// Initializes the view model with a session store and folder path for persistence.
@@ -138,7 +292,16 @@ public partial class SessionListViewModel : ObservableObject
                 PersistedId = entry.Id,
                 Name = entry.Title,
                 LastActivity = entry.LastActivityUtc.ToLocalTime(),
-                IsActive = false
+                IsActive = false,
+
+                // Restored from the index rather than left blank. These were
+                // tracked per-session all along but only ever lived in memory,
+                // so the list showed a figure for the conversation you had open
+                // and nothing for the rest — which read as "the others cost
+                // nothing".
+                SessionCost = entry.TotalCostUsd,
+                ContextTokens = entry.ContextTokens,
+                TurnCount = entry.TurnCount,
             };
 
             Sessions.Add(info);

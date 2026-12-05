@@ -41,6 +41,12 @@ public class ForgePilotOptionsPage : DialogPage
     [DefaultValue(CliPermissionMode.Default)]
     public CliPermissionMode CliPermissionMode { get; set; } = CliPermissionMode.Default;
 
+    [Category("Claude CLI")]
+    [DisplayName("Load MCP servers from your Claude Code configuration")]
+    [Description("Load the MCP servers you have configured for Claude Code - .mcp.json in the solution folder, and the user- and project-scope entries in ~/.claude.json - into Forge Pilot sessions. On by default. Turn it off if a server hangs or prompts at startup: the session then sees only Forge Pilot's own permission server, which is how every version before this one behaved.")]
+    [DefaultValue(true)]
+    public bool EnableUserMcpServers { get; set; } = true;
+
     [Category("Sessions")]
     [DisplayName("Keep days of activity")]
     [Description("When the extension starts, sessions whose last activity is older than this many days are deleted. Default: 30. Set to 0 to disable cleanup.")]

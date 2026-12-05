@@ -17,9 +17,9 @@
          System.Text.Json >= 10.0.5 and collides with the strict [10.0.0]
          pin in ForgePilot.Services, failing restore. -->
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="[10.0.0]" />
-    <PackageReference Include="PolySharp" Version="1.15.0" PrivateAssets="all" />
+    <PackageReference Include="PolySharp" Version="1.17.1" PrivateAssets="all" />
     <PackageReference Include="Serilog.Extensions.Hosting" Version="10.0.0" />
-    <PackageReference Include="Serilog.Sinks.Console" Version="6.1.1" />
+    <PackageReference Include="Serilog.Sinks.Console" Version="6.1.2" />
   </ItemGroup>
 
 </Project>

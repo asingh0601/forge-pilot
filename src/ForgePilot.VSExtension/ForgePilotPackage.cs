@@ -331,6 +331,7 @@ public sealed class ForgePilotPackage : AsyncPackage, IVsSolutionEvents
                 options.CliPermissionMode = optionsPage.CliPermissionMode;
                 options.Model = optionsPage.Model;
                 options.MaxThinkingTokens = optionsPage.MaxThinkingTokens;
+                options.EnableUserMcpServers = optionsPage.EnableUserMcpServers;
             }
         });
 
@@ -343,6 +344,14 @@ public sealed class ForgePilotPackage : AsyncPackage, IVsSolutionEvents
 
         var vm = new ChatSessionViewModel(chatService, outputListener, optionsAccessor, permissionBroker, questionBroker, vmLogger);
         vm.SetServiceScope(provider);
+
+        // The flyout lists what is configured on disk as well as what the CLI
+        // loaded. The package's asset service is rooted at the solution
+        // directory, which is the right place to look for .mcp.json and
+        // .claude/ — the session's working directory is derived from it but is
+        // not guaranteed to be the same folder.
+        vm.Info.UseAssetService(AssetService);
+
         return vm;
     }
 

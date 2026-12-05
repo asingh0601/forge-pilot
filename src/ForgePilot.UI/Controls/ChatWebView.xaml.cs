@@ -63,12 +63,24 @@ public partial class ChatWebView : UserControl
         }
     }
 
+    /// <summary>
+    /// Builds the transcript document by inlining its scripts.
+    ///
+    /// Both libraries are embedded resources rather than CDN references:
+    /// <c>NavigateToString</c> gives the document an opaque origin with no
+    /// network identity, so an external script would need a CSP exception and
+    /// would leave the transcript unstyled whenever the machine is offline or
+    /// behind a proxy that blocks it.
+    /// </summary>
     private static string LoadHtmlTemplate()
     {
         var assembly = Assembly.GetExecutingAssembly();
         var showdownJs = ReadEmbeddedResource(assembly, "ForgePilot.UI.Assets.showdown.min.js");
+        var highlightJs = ReadEmbeddedResource(assembly, "ForgePilot.UI.Assets.highlight.min.js");
         var templateHtml = ReadEmbeddedResource(assembly, "ForgePilot.UI.Assets.chat-template.html");
-        return templateHtml.Replace("{{SHOWDOWN_JS}}", showdownJs);
+        return templateHtml
+            .Replace("{{SHOWDOWN_JS}}", showdownJs)
+            .Replace("{{HIGHLIGHT_JS}}", highlightJs);
     }
 
     private static string ReadEmbeddedResource(Assembly assembly, string resourceName)

@@ -210,10 +210,25 @@ public sealed class ClaudeCliProcessHost : IDisposable
             sb.Append(EscapeArgument(_options.Model.Trim()));
         }
 
-        // Wire the MCP permission tool so the CLI asks us before running gated tools.
-        // --strict-mcp-config prevents user-level MCP config from polluting the session.
+        // Wire the MCP permission tool so the CLI asks us before running gated
+        // tools. The config we write always holds the "ForgePilot" server; the
+        // question is whether the CLI also loads the user's own.
         sb.Append(" --permission-prompt-tool mcp__ForgePilot__approval_prompt");
-        sb.Append(" --strict-mcp-config");
+
+        // --strict-mcp-config tells the CLI to use *only* the config given on
+        // the command line, which means every MCP server the user configured
+        // for Claude Code — .mcp.json in the solution folder, the user- and
+        // project-scope entries in ~/.claude.json — was dropped. Without the
+        // flag the CLI merges our config with the ones it discovers itself, so
+        // the connectors work and we still get our permission server. Letting
+        // the CLI do the discovery also means we do not have to track its
+        // config precedence rules, which have changed before.
+        //
+        // The flag stays reachable (Tools → Options → Forge Pilot) because a
+        // misbehaving MCP server can stall a session at startup.
+        if (!_options.EnableUserMcpServers)
+            sb.Append(" --strict-mcp-config");
+
         sb.Append(" --mcp-config ");
         sb.Append(EscapeArgument(mcpConfigPath));
 

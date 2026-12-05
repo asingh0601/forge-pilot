@@ -1,0 +1,117 @@
+﻿<UserControl x:Class="ForgePilot.UI.Controls.RepoBarControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Focusable="False">
+    <!--
+      The thin bar that sits directly above the composer: branch, how far the
+      tree has drifted, and a link to open a pull request.
+
+      Styled as chrome, not as a control: no filled background, no border, muted
+      text at the composer-hint size. It reads as a caption on the composer
+      rather than as a second toolbar, which is how Claude Desktop treats the
+      same strip of space.
+
+      The whole bar collapses when the working directory is not a git work tree,
+      so a non-repository folder loses no vertical space to it.
+    -->
+    <UserControl.Resources>
+        <!-- A text-only button. Two of these (the branch itself and Create PR)
+             rather than a row of boxes: the bar is information first. -->
+        <Style x:Key="RepoBarLinkStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="5,1"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="Foreground" Value="{DynamicResource FpMuted}"/>
+            <Setter Property="SnapsToDevicePixels" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="bd"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="5"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="bd" Property="Background"
+                                        Value="{DynamicResource FpSurfaceSubtle}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource FpForeground}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <!-- Greyed, not hidden: "no 'origin' remote" in the
+                                     tooltip is more use than a control that vanished. -->
+                                <Setter Property="Foreground" Value="{DynamicResource FpFaint}"/>
+                                <Setter Property="Cursor" Value="Arrow"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid x:Name="BarRoot" Margin="9,0,9,4">
+        <Grid.Style>
+            <Style TargetType="Grid">
+                <Setter Property="Visibility" Value="Collapsed"/>
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsRepository}" Value="True">
+                        <Setter Property="Visibility" Value="Visible"/>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </Grid.Style>
+
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- Branch + diff stat. Clicking takes a fresh reading, which is the
+             escape hatch for the one case the watcher misses: a file edited
+             outside this window while no turn is running. -->
+        <Button Grid.Column="0"
+                Style="{StaticResource RepoBarLinkStyle}"
+                Command="{Binding RefreshNowCommand}"
+                ToolTip="{Binding RepoTooltip}">
+            <StackPanel Orientation="Horizontal">
+                <!-- Branch glyph: two dots on a line with a fork. Drawn rather
+                     than taken from an icon font so it carries the theme's
+                     colour and never depends on a font being installed. -->
+                <Canvas Width="11" Height="12" Margin="0,0,6,0" VerticalAlignment="Center"
+                        SnapsToDevicePixels="True">
+                    <Path Stroke="{DynamicResource FpFaint}" StrokeThickness="1.2"
+                          Data="M 2.5,3.5 L 2.5,9 M 2.5,6.5 C 2.5,4.8 8,5.4 8,3.6"/>
+                    <Ellipse Canvas.Left="1" Canvas.Top="8.6" Width="3" Height="3"
+                             Fill="{DynamicResource FpFaint}"/>
+                    <Ellipse Canvas.Left="1" Canvas.Top="1.2" Width="3" Height="3"
+                             Fill="{DynamicResource FpFaint}"/>
+                    <Ellipse Canvas.Left="6.5" Canvas.Top="1.2" Width="3" Height="3"
+                             Fill="{DynamicResource FpFaint}"/>
+                </Canvas>
+
+                <TextBlock Text="{Binding BranchDisplay}"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center"/>
+
+                <TextBlock Text="·" Margin="7,0,7,0"
+                           Foreground="{DynamicResource FpFaint}"
+                           VerticalAlignment="Center"/>
+
+                <TextBlock Text="{Binding DiffSummary}"
+                           Foreground="{DynamicResource FpFaint}"
+                           VerticalAlignment="Center"/>
+            </StackPanel>
+        </Button>
+
+        <Button Grid.Column="2"
+                Style="{StaticResource RepoBarLinkStyle}"
+                Command="{Binding CreatePullRequestCommand}"
+                ToolTip="{Binding PullRequestTooltip}"
+                Content="{Binding PullRequestLabel}"/>
+    </Grid>
+</UserControl>

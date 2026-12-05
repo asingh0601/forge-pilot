@@ -373,6 +373,14 @@ public partial class ChatSessionViewModel : ObservableObject, IDisposable
     /// <summary>
     /// Standalone constructor for use without a chat service (e.g. before service is wired up).
     /// </summary>
+    /// <summary>
+    /// Backs the session-info flyout above the composer: connectors, slash
+    /// commands, this session's usage and the workspace's history. Owned by the
+    /// session rather than by the control, so it is re-pointed automatically
+    /// when persistence is enabled or the service is replaced.
+    /// </summary>
+    public SessionInfoViewModel Info { get; } = new();
+
     public ChatSessionViewModel(string workingDirectory = "")
     {
         WorkingDirectory = workingDirectory;
@@ -413,6 +421,14 @@ public partial class ChatSessionViewModel : ObservableObject, IDisposable
         // The chip can only guess at the model until the CLI says which one it
         // resolved; correct it as soon as it does.
         chatService.ModelReported += _ => Dispatch(RefreshSettingLabels);
+
+        Info.Attach(chatService, _sessionStore, _folderPath, _sessionId);
+
+        // A relaunch can resolve a different set of connectors — a settings
+        // change restarts the CLI, and an MCP server that failed to start once
+        // may come up the next time. Refreshing on the event keeps an open
+        // flyout honest instead of showing what was true an hour ago.
+        chatService.EnvironmentReported += environment => Dispatch(() => Info.RefreshFireAndForget());
     }
 
     private void OnChatServiceLoginRequired(string? errorMessage)
@@ -523,6 +539,11 @@ public partial class ChatSessionViewModel : ObservableObject, IDisposable
         _sessionStore = store;
         _folderPath = folder;
         _sessionId = id;
+
+        // The flyout reads usage history out of the index, so it needs the
+        // store. Re-pointed here rather than in the constructor because
+        // persistence is enabled after the view model is built.
+        Info.Attach(_chatService, _sessionStore, _folderPath, _sessionId);
     }
 
     private ISessionStore? ActiveStore => _sessionStore;
@@ -756,7 +777,10 @@ public partial class ChatSessionViewModel : ObservableObject, IDisposable
             // Refresh cost and last activity in the session list
             if (_chatService is not null && SessionInfo is not null)
             {
-                SessionInfo.SessionCost = _chatService.GetSessionCost();
+                var usage = _chatService.GetUsage();
+                SessionInfo.SessionCost = usage.TotalCostUsd;
+                SessionInfo.ContextTokens = usage.ContextTokens > 0 ? usage.ContextTokens : null;
+                SessionInfo.TurnCount = usage.Turns > 0 ? usage.Turns : null;
                 SessionInfo.LastActivity = DateTime.Now;
             }
         }
@@ -987,6 +1011,18 @@ public partial class ChatSessionViewModel : ObservableObject, IDisposable
                 if (entry is not null)
                 {
                     entry.LastActivityUtc = DateTime.UtcNow;
+
+                    // Usage goes into the index with the timestamp, in the same
+                    // write. The session list reads the index and nothing else,
+                    // so this is what makes cost and context survive a reload.
+                    var usage = _chatService.GetUsage();
+                    if (usage.HasData)
+                    {
+                        entry.TotalCostUsd = usage.TotalCostUsd;
+                        entry.ContextTokens = usage.ContextTokens;
+                        entry.TurnCount = usage.Turns;
+                    }
+
                     await store.UpdateSessionAsync(folder, entry);
                 }
             }

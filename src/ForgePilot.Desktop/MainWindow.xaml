@@ -113,7 +113,12 @@
         <Border DockPanel.Dock="Bottom"
                 Background="{DynamicResource FpBackground}"
                 Padding="22,10,22,16">
-            <StackPanel HorizontalAlignment="Center" MaxWidth="760">
+            <!-- Stretch, not Center. Center made the panel shrink to the
+                 natural width of its content, so the composer card sat as a
+                 narrow box in the middle of a wide window while the repo bar
+                 above it ran the full 760. Under Stretch the MaxWidth does the
+                 centring and everything in the column shares one set of edges. -->
+            <StackPanel HorizontalAlignment="Stretch" MaxWidth="760">
 
                 <!-- Rounded input card. The border carries the visual weight;
                      the textbox inside is chromeless. -->
@@ -203,7 +208,17 @@
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
-                    <TextBlock Grid.Row="0"
+                    <!-- The hint and the info button share this row, so they get
+                         a column each. Right-aligning the button inside a single
+                         cell drew it on top of the hint. -->
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock Grid.Row="0" Grid.Column="0"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"
                                FontSize="11.5"
                                Foreground="{DynamicResource FpFaint}"
                                Text="Enter to send · Shift+Enter for a new line">
@@ -219,7 +234,8 @@
                         </TextBlock.Style>
                     </TextBlock>
 
-                    <StackPanel Grid.Row="0" Orientation="Horizontal"
+                    <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal"
+                                VerticalAlignment="Center"
                                 Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}">
                         <TextBlock Text="{Binding ActivityGlyph}"
                                    FontSize="11.5"
@@ -230,7 +246,7 @@
                                    Foreground="{DynamicResource FpMuted}"/>
                     </StackPanel>
 
-                    <TextBlock Grid.Row="1"
+                    <TextBlock Grid.Row="1" Grid.ColumnSpan="2"
                                Text="{Binding UsageLine}"
                                FontSize="11"
                                Margin="0,2,0,0"
@@ -246,8 +262,51 @@
                             </Style>
                         </TextBlock.Style>
                     </TextBlock>
+
+                    <!-- Session info, right-aligned on the hint row. The tool
+                         window puts this on its chip row; the harness composer
+                         has no chip row, so it rides the status line instead —
+                         same control, same view model. -->
+                    <Button Grid.Row="0" Grid.Column="1" x:Name="SessionInfoButton"
+                            VerticalAlignment="Center"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Cursor="Hand"
+                            Padding="6,1"
+                            FontSize="11.5"
+                            Foreground="{DynamicResource FpMuted}"
+                            Content="Session details"
+                            ToolTip="MCP servers, slash commands, plugins and usage"
+                            Click="SessionInfoButton_Click"/>
+
+                    <Popup x:Name="SessionInfoPopup"
+                           PlacementTarget="{Binding ElementName=SessionInfoButton}"
+                           Placement="Top"
+                           VerticalOffset="-6"
+                           StaysOpen="False"
+                           AllowsTransparency="True"
+                           PopupAnimation="Fade">
+                        <controls:SessionInfoControl DataContext="{Binding Info}"/>
+                    </Popup>
                 </Grid>
             </StackPanel>
+        </Border>
+
+        <!-- Repo bar, docked immediately above the composer. Same control the
+             tool window uses, so the harness exercises the real thing. -->
+        <!-- Padded and width-capped to line up with the composer, which is
+             centred at 760 in this host. Left full-width it ran to both window
+             edges while the composer sat in the middle, and the two read as
+             unrelated pieces of furniture. The tool window needs none of this:
+             its composer is full-width already. -->
+        <Border DockPanel.Dock="Bottom" Padding="22,0,22,0">
+            <!-- Stretch with a MaxWidth, not Center: under Stretch, WPF
+                 centres an element its MaxWidth has constrained, so the bar
+                 takes the composer's full 760 and its two ends line up with
+                 the composer's. Center would have shrunk it to its text. -->
+            <controls:RepoBarControl x:Name="RepoBar"
+                                     MaxWidth="760"
+                                     HorizontalAlignment="Stretch"/>
         </Border>
 
         <!-- Banner host: permission / question / login prompts. DataTemplates

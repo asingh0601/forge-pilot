@@ -8,6 +8,7 @@
     <Project Path="ForgePilot.Desktop/ForgePilot.Desktop.csproj" />
     <Project Path="ForgePilot.Services/ForgePilot.Services.csproj" />
     <Project Path="ForgePilot.Services.McpPermissionServer/ForgePilot.Services.McpPermissionServer.csproj" />
+    <Project Path="ForgePilot.Tests/ForgePilot.Tests.csproj" />
     <Project Path="ForgePilot.UI/ForgePilot.UI.csproj" />
     <Project Path="ForgePilot.VSExtension/ForgePilot.VSExtension.csproj">
       <Deploy Solution="Debug|*" />
