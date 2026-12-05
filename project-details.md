@@ -69,8 +69,30 @@ claude -p --input-format stream-json --output-format stream-json --verbose
        --permission-prompt-tool mcp__ForgePilot__approval_prompt
        --strict-mcp-config --mcp-config <temp.json>
        [--resume <session-id>]
+       [--exclude-dynamic-system-prompt-sections]
        --append-system-prompt "<AskUserQuestion nudge>"
 ```
+
+`--exclude-dynamic-system-prompt-sections` (on by default,
+`ForgePilotOptions.ExcludeDynamicSystemPromptSections`) moves the per-machine
+sections — cwd, env info, memory paths and git status — out of the system prompt
+and into the first user message, so the cached prefix stops changing. Prompt
+caching itself is the CLI's own doing and was already happening; what this
+changes is how much of it survives. Git status is the section that matters,
+because it changes the moment any file is edited, and while it sits inside the
+system prompt a new session can never reuse an earlier one's cached prefix.
+
+Measured across two sessions with a git change between them:
+
+| | cache_read | cache_write | latency |
+|---|---|---|---|
+| without the flag | 25,350 | 7,239 | 7.8s |
+| with the flag | 29,134 | 3,267 | 5.9s |
+
+It is **ignored alongside `--system-prompt`** and only applies with the default
+prompt. This host uses `--append-system-prompt`, which keeps the default and adds
+to it, so the flag applies here — but the completion provider replaces the system
+prompt outright and therefore cannot benefit from it at all (§7).
 
 ### Invariants
 
@@ -261,6 +283,30 @@ twice before it was written with an editor instead.
 Edit such files with an editor. Where the JavaScript genuinely needs a newline,
 `String.fromCharCode(10)` carries no backslash at all and cannot be mangled.
 
+The same class of damage reaches C# and the shell. A `\n` written into a
+heredoc arrives as a real newline and produces `CS1010: Newline in constant`. A
+**`0x00` byte cannot survive a heredoc at all** — it is stripped silently, so a
+search pattern containing one matches nothing and the edit appears to succeed
+while changing nothing. Build both with `chr(92)` and `chr(0)` in code instead of
+writing the character.
+
+`CompletionContext.cs` carried a raw `0x00` byte inside a string literal from its
+original commit, which made the file register as **binary** to `grep` and `git
+diff`. Same character at runtime, invisible cost in every search that silently
+skipped it. It is now the `\0` escape.
+
+**Reading a file in text mode and writing it back changes its line endings.**
+Python's universal newlines turn CRLF into LF on read; writing that string back
+converts the whole file, and a four-line change arrives as a 400-line diff. Three
+files were churned this way in one sitting. Check against `HEAD` before
+committing, and restore the file's own style rather than the tool's default.
+
+**Git Bash rewrites arguments that look like paths.** `/quiet` became
+`C:/Program Files/Git/quiet` and killed a VSIX install with exit 209;
+`/TestAdapterPath:` became a bogus path and made vstest report a missing test
+source. Anything starting with `/` that is a *switch* and not a path must be run
+from PowerShell.
+
 ---
 
 ## 5. Permissions
@@ -352,13 +398,80 @@ Measured on this machine:
 | `claude --version` (node boot alone) | ~1.0s |
 | One-shot `claude -p`, trivial prompt | 7.6–9.8s |
 | One-shot `claude -p`, real FIM prompt | 9.5–11.1s |
-| Long-lived process, warm | 2.7–11.1s (median ~6.6s) |
+| First turn on a fresh long-lived process | 14.2s |
+| Second turn on that same process | 3.3s |
+| Trivial priming turn | 3.9s / 7.9s / 10.7s on three separate runs |
+| Steady state, long-lived process | **1.9s – 30s+** |
 
-Prompt size barely matters, so the cost is per-invocation CLI setup rather than
-generation. The provider therefore keeps one process alive (`--model haiku
---tools "" --safe-mode`, recycled every 20 turns) and handles **only**
-`ProposalScenario.ExplicitInvocation`. `TypeChar` is not handled: a suggestion
-that lands after you have typed past it is worse than none.
+That last row is the honest one, and the spread is the finding. **Latency here is
+not governed by anything this extension controls.** Three separate probes ruled
+out the plausible levers:
+
+- *Not prompt size.* Larger context measured **faster**: 314–543 char prompts
+  averaged 15.0s, 2.8–3.5 KB prompts averaged 2.4s.
+- *Not turn count.* Latency does decay over a session (29.5s, 11.1s, 4.3s, then
+  2–5s), but priming four times and then sending real work gave 14.3s, 11.9s,
+  5.3s — straight back up.
+- *Not warm-up depth.* One priming turn and four priming turns produce
+  indistinguishable first-real-request times. Four cost three extra turns of
+  subscription usage to learn nothing, so the provider primes **once**.
+
+The same trivial priming turn taking 3.9s, 7.9s and 10.7s on three runs is the
+clearest statement of the situation: the variance is service-side. Treat any
+single measurement as noise.
+
+So the provider keeps one process alive (`--model haiku --tools "" --safe-mode`,
+recycled every 20 turns) because a warm second turn is reliably cheaper than a
+cold first one, primes once on enable to move that first turn off the user's
+clock, and handles **only** `ProposalScenario.ExplicitInvocation`. `TypeChar` is
+not handled, and could not be: a suggestion that lands 15s after you typed past
+it is worse than none. This is a press-a-key-and-wait feature, and the UI says
+so rather than pretending otherwise.
+
+### How "no suggestion" was really four defects
+
+The user-visible symptom was that completions came back empty. The model was
+answering throughout — for a caret the extension reported as `<no suggestion>`,
+the raw CLI returned `'0'`.
+
+1. **The timeout could not cover a cold start.** `RequestTimeout` was a flat 20s
+   and session set-up alone is 11–14s. Now `CompletionOptions.TimeoutSeconds`,
+   default 30, clamped 5–180.
+2. **A timeout killed the process.** `CompleteAsync` caught
+   `OperationCanceledException` and called `StopProcess()`, destroying the one
+   thing that makes the design work: the next request paid a fresh cold start
+   and, by defect 1, timed out too. One slow completion condemned every
+   completion after it. This is why a "warm" run never measured faster than a
+   cold one — there was never a warm run.
+3. **A timeout was cached as "nothing to suggest here."**
+   `CachingCompletionService` stored whatever came back, guarded only by the
+   caller's cancellation token — which cannot see the provider's own request
+   timeout, a linked source the provider catches internally before returning an
+   ordinary `null`. A timed-out caret then returned empty *instantly from
+   cache* for the rest of the session.
+4. **The path had no logger at all.** `CompletionServiceHost` constructed the
+   provider with its logger argument omitted, so it received `NullLogger` and
+   every `[Completions]` diagnostic went nowhere. Searching the logs for a
+   feature that was timing out on every request produced zero lines.
+
+`CompletionResult` / `CompletionStatus` now carry Suggested, Declined, TimedOut,
+Failed, Busy and Cancelled, and only the two statuses that describe the caret
+are `IsCacheable`. A timeout keeps the process: the orphaned turn's result is
+counted in `_resultsToDiscard` and drained before the next turn's answer is
+believed — without that, a completion computed for the previous caret would be
+inserted at the current one, which is worse than being slow. The counter is
+incremented only inside `RequestAsync`, the one place that knows the turn
+actually reached stdin; incrementing it on any cancellation invents an orphan
+and makes the next request wait out the drain budget for a result that is never
+coming.
+
+**stdin must be wrapped explicitly.** net472's `ProcessStartInfo` has no
+`StandardInputEncoding`, so the writer .NET returns encodes with the system ANSI
+code page and any non-ASCII in the file being completed — Cyrillic, CJK, an
+em-dash in a comment — reached the CLI as `?`. The chat host had guarded against
+this since the beginning (§4) and the completion path had not. Its
+`StreamWriter.NewLine` also defaulted to CRLF where the chat host forces `
+`.
 
 Visual Studio raises `ExplicitInvocation` for `Edit.NextSuggestion`, which has
 no default binding — so the whole path was unreachable in a stock install.
@@ -403,7 +516,7 @@ be.
 | Does the CLI behave as assumed? | Drive `claude` directly with the same flags |
 | Does the service layer work? | `ForgePilot.Console` — real `ClaudeCliChatService` |
 | Does the UI render? | `ForgePilot.Desktop` |
-| What is completion latency? | `ForgePilot.Console --complete` |
+| What is completion latency? | `ForgePilot.Console --complete` (add `--no-warm` for the cold cost) |
 | What does the repo bar read? | `ForgePilot.Console --git [path]` |
 | What does the chrome look like? | `ForgePilot.Desktop --render <out.png> [light\|dark] [w] [h]` |
 | Does the checkable logic still hold? | `assets/run-tests.ps1` |
@@ -442,12 +555,21 @@ Logs, which are usually faster than reasoning about the code:
 ```
 %AppData%\ForgePilot\logs\ForgePilot-<date>_NNN.log   service + view model
 %AppData%\ForgePilot\logs\window-<date>.log           window/session lifecycle
+%AppData%\ForgePilot\logs\completions-<date>.log      every completion request
 ```
 
-`window-*.log` is a plain file append rather than Serilog on purpose: `Log.Logger`
-is only configured inside `CreateChatViewModel`, so nothing on the window-open
-path before that point would otherwise be recorded — and that is exactly the
-stretch that fails silently.
+`window-*.log` and `completions-*.log` are plain file appends rather than Serilog
+on purpose: `Log.Logger` is only configured inside `CreateChatViewModel`, so
+nothing on the window-open path before that point would otherwise be recorded —
+and that is exactly the stretch that fails silently. Completions have the same
+problem for a different reason: they do not need the chat window to have ever
+been opened, so routing them through a sink that only exists once it has been
+would lose everything from a session where the user only ever pressed `Alt+\`.
+
+`completions-*.log` records a line per request with its status and elapsed time.
+It exists because the completion stack was previously constructed with its
+logger argument omitted, so it received `NullLogger` and the entire path —
+including requests that were timing out — produced no diagnostics whatsoever.
 
 ---
 
@@ -574,3 +696,12 @@ the transcript, so the history survives a restart.
   through the init event. A full turn needs a valid CLI login.
 - `tryRenderUsage` renders a `/usage` answer; a `/cost` answer is plain
   markdown.
+- **Completion latency is unresolved and may not be resolvable here.** The
+  correctness defects are fixed and the path is now diagnosable, but a single
+  completion still ranges from 1.9s to past 30s for identical work, and §7
+  records the levers that were ruled out. Anyone picking this up should start by
+  reading `completions-<date>.log` across a real editing session rather than
+  re-running the harness, which only ever measures one caret.
+- The flyout's live "THIS SESSION" figures still need a message sent from the
+  tool window itself to be confirmed; they have been verified only against the
+  init event and the console harness.

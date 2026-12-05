@@ -140,24 +140,6 @@ try
             }
 
             Console.WriteLine();
-
-            // What the session flyout reports, printed here after every turn.
-            // Without this the usage figures can only be checked by loading the
-            // extension in Visual Studio and opening the flyout — which is
-            // exactly the kind of thing this harness exists to avoid, and it
-            // left token counts and cost unverified for a long time.
-            var usage = chatService.GetUsage();
-            if (usage.HasData)
-            {
-                Console.ForegroundColor = ConsoleColor.DarkGray;
-                Console.WriteLine(
-                    $"  usage: {usage.Turns} turn(s) · in {usage.InputTokens} · out {usage.OutputTokens} · " +
-                    $"cache write {usage.CacheWriteTokens} · cache read {usage.CacheReadTokens} · " +
-                    $"context {usage.ContextTokens} · " +
-                    (usage.TotalCostUsd is { } c ? $"cost ${c:F4}" : "no cost reported"));
-                Console.ResetColor();
-                Console.WriteLine();
-            }
         }
         catch (Exception ex)
         {

@@ -83,4 +83,26 @@ public class ForgePilotOptions
     /// not "someone might prefer it".
     /// </summary>
     public bool EnableUserMcpServers { get; set; } = true;
+
+    /// <summary>
+    /// Pass <c>--exclude-dynamic-system-prompt-sections</c>, which moves the
+    /// per-machine parts of the system prompt (cwd, env info, memory paths and
+    /// git status) into the first user message so the cached prefix stops
+    /// changing.
+    ///
+    /// <para>On by default. Prompt caching itself is the CLI's own business and
+    /// is already happening - every chat turn reports cache_creation and
+    /// cache_read token counts. The problem this addresses is how little of
+    /// that cache survives between sessions: git status is part of the system
+    /// prompt and changes the instant a file is edited, so each new session
+    /// starts from a prefix no earlier session ever cached.</para>
+    ///
+    /// <para>A setting rather than unconditional because it changes where the
+    /// model is told the working directory and git state, and a turn that
+    /// depends on that information now reads it from the conversation instead
+    /// of its instructions. The CLI documents the flag as affecting cache reuse
+    /// only, but behaviour that depends on prompt position is not something to
+    /// take on trust with no way back.</para>
+    /// </summary>
+    public bool ExcludeDynamicSystemPromptSections { get; set; } = true;
 }

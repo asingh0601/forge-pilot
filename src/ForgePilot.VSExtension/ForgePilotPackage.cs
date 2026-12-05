@@ -774,6 +774,12 @@ public sealed class ForgePilotPackage : AsyncPackage, IVsSolutionEvents
 
             page.CompletionsEnabled = enabled;
             page.SaveSettingsToStorage();
+
+            // Pay the CLI's session set-up now, while the user is still looking
+            // at the menu they just clicked, rather than on the first
+            // completion they wait for. Measured: 14.2s for a cold first turn
+            // against 3.6-5.9s once warm.
+            if (enabled) Completions.CompletionServiceHost.WarmUpInBackground();
         }
         catch (Exception ex)
         {

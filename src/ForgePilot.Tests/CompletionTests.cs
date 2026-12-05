@@ -97,12 +97,19 @@ public class CachingCompletionServiceTests
 {
     private sealed class StubProvider : ICompletionProvider
     {
-        private readonly string? _result;
+        private readonly CompletionResult _result;
         private readonly Action? _onCall;
 
         public int Calls { get; private set; }
+        public int WarmUps { get; private set; }
 
         public StubProvider(string? result, Action? onCall = null)
+            : this(result is null ? CompletionResult.Declined() : CompletionResult.Suggested(result),
+                   onCall)
+        {
+        }
+
+        public StubProvider(CompletionResult result, Action? onCall = null)
         {
             _result = result;
             _onCall = onCall;
@@ -110,11 +117,18 @@ public class CachingCompletionServiceTests
 
         public bool IsConfigured => true;
 
-        public Task<string?> CompleteAsync(CompletionContext context, CancellationToken cancellationToken)
+        public Task<CompletionResult> CompleteAsync(
+            CompletionContext context, CancellationToken cancellationToken)
         {
             Calls++;
             _onCall?.Invoke();
             return Task.FromResult(_result);
+        }
+
+        public Task WarmUpAsync(CancellationToken cancellationToken)
+        {
+            WarmUps++;
+            return Task.CompletedTask;
         }
     }
 
@@ -130,7 +144,8 @@ public class CachingCompletionServiceTests
         var first = await service.CompleteAsync(Context(), CancellationToken.None);
         var second = await service.CompleteAsync(Context(), CancellationToken.None);
 
-        Assert.Equal(first, second);
+        Assert.Equal(first.Text, second.Text);
+        Assert.Equal(first.Status, second.Status);
         Assert.Equal(1, provider.Calls);
         Assert.Equal(1, service.CacheHitCount);
         Assert.Equal(1, service.RequestCount);
@@ -159,19 +174,101 @@ public class CachingCompletionServiceTests
         var service = new CachingCompletionService(provider);
 
         var cancelled = await service.CompleteAsync(Context(), cts.Token);
-        Assert.Null(cancelled);
+        Assert.Equal(CompletionStatus.Cancelled, cancelled.Status);
 
         var afterwards = await service.CompleteAsync(Context(), CancellationToken.None);
 
-        Assert.Equal("suggestion", afterwards);
+        Assert.Equal("suggestion", afterwards.Text);
         Assert.Equal(0, service.CacheHitCount);
     }
 
     [Fact]
-    public async Task ANullAnswerIsCached()
+    public async Task ATimedOutRequestIsNotCached()
     {
-        // "Nothing to suggest here" is an answer, and asking again costs
-        // several seconds of CLI time to be told the same thing.
+        // The defect this exists for: a timeout used to be stored as "nothing
+        // to suggest here". Every later request at that caret then returned
+        // empty instantly from cache, so one slow completion made that caret
+        // permanently dead - and the status bar called it "no suggestion".
+        var provider = new StubProvider(CompletionResult.TimedOut());
+        var service = new CachingCompletionService(provider);
+
+        var first = await service.CompleteAsync(Context(), CancellationToken.None);
+        var second = await service.CompleteAsync(Context(), CancellationToken.None);
+
+        Assert.Equal(CompletionStatus.TimedOut, first.Status);
+        Assert.Equal(CompletionStatus.TimedOut, second.Status);
+        Assert.Equal(2, provider.Calls);
+        Assert.Equal(0, service.CacheHitCount);
+    }
+
+    [Fact]
+    public async Task AFailedRequestIsNotCached()
+    {
+        // A CLI that exited says nothing about the caret.
+        var provider = new StubProvider(CompletionResult.Failed());
+        var service = new CachingCompletionService(provider);
+
+        await service.CompleteAsync(Context(), CancellationToken.None);
+        await service.CompleteAsync(Context(), CancellationToken.None);
+
+        Assert.Equal(2, provider.Calls);
+        Assert.Equal(0, service.CacheHitCount);
+    }
+
+    [Fact]
+    public async Task ADeclineIsCachedButAFailureIsNot()
+    {
+        // The whole point of separating the two statuses.
+        Assert.True(CompletionResult.Declined().IsCacheable);
+        Assert.True(CompletionResult.Suggested("x").IsCacheable);
+        Assert.False(CompletionResult.TimedOut().IsCacheable);
+        Assert.False(CompletionResult.Failed().IsCacheable);
+        Assert.False(CompletionResult.Busy().IsCacheable);
+        Assert.False(CompletionResult.Cancelled().IsCacheable);
+        await Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task WarmUpReachesTheProvider()
+    {
+        var provider = new StubProvider("x");
+        var service = new CachingCompletionService(provider);
+
+        await service.WarmUpAsync(CancellationToken.None);
+
+        Assert.Equal(1, provider.WarmUps);
+    }
+
+    [Fact]
+    public async Task InvalidateMakesTheNextRequestAskAgain()
+    {
+        var provider = new StubProvider("x");
+        var service = new CachingCompletionService(provider);
+
+        await service.CompleteAsync(Context(), CancellationToken.None);
+        service.Invalidate(Context());
+        await service.CompleteAsync(Context(), CancellationToken.None);
+
+        Assert.Equal(2, provider.Calls);
+        Assert.Equal(0, service.CacheHitCount);
+    }
+
+    [Fact]
+    public void AnEmptySuggestionIsNeverReportedAsText()
+    {
+        // Suggested("") would render as an invisible proposal the user can
+        // "accept" to no effect.
+        Assert.False(CompletionResult.Suggested("").HasText);
+        Assert.False(CompletionResult.Declined().HasText);
+        Assert.True(CompletionResult.Suggested("x").HasText);
+        Assert.Null(CompletionResult.Declined().TextOrNull);
+    }
+
+    [Fact]
+    public async Task ADeclinedAnswerIsCached()
+    {
+        // "Nothing to suggest here" is an answer about this caret, and asking
+        // again costs several seconds of CLI time to be told the same thing.
         var provider = new StubProvider(null);
         var service = new CachingCompletionService(provider);
 

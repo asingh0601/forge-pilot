@@ -243,6 +243,25 @@ public sealed class ClaudeCliProcessHost : IDisposable
             sb.Append(EscapeArgument(_resumeSessionId!));
         }
 
+        // Prompt-cache reuse.
+        //
+        // The CLI already caches prompts on its own - the chat path reports
+        // cache_creation and cache_read token counts on every turn. What this
+        // flag changes is how much of the cached prefix survives: it moves the
+        // per-machine sections (cwd, env info, memory paths and git status) out
+        // of the system prompt and into the first user message. Git status is
+        // the one that matters, because it changes the moment any file is
+        // edited, and while it sits inside the system prompt a new session can
+        // never reuse an earlier one's cached prefix.
+        //
+        // Only valid alongside the default system prompt. This host uses
+        // --append-system-prompt, which keeps the default and adds to it, so
+        // the flag applies here; it would be silently ignored by a caller
+        // passing --system-prompt outright (which is why the completion
+        // provider cannot benefit from it).
+        if (_options.ExcludeDynamicSystemPromptSections)
+            sb.Append(" --exclude-dynamic-system-prompt-sections");
+
         // Nudge Claude to actually use the AskUserQuestion tool instead of
         // inlining clarifying questions in plain text. The tool IS available
         // in the headless tool set (we verified via the system/init event),

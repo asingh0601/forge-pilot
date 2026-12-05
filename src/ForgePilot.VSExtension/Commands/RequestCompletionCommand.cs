@@ -136,13 +136,13 @@ public class RequestCompletionCommand : Command
 
         SetStatus("Forge Pilot: asking Claude…");
 
-        string? completion;
+        CompletionResult result;
         try
         {
             // Off the UI thread: the provider starts the CLI process
             // synchronously on a cold call, and that is a visible stall if it
             // happens on the message pump.
-            completion = await Task.Run(
+            result = await Task.Run(
                 () => service.CompleteAsync(completionContext, cancellationToken),
                 cancellationToken).ConfigureAwait(false);
         }
@@ -159,11 +159,29 @@ public class RequestCompletionCommand : Command
 
         await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
 
-        if (string.IsNullOrEmpty(completion))
+        // Say which of these it was. Reporting a timeout as "no suggestion" is
+        // what left users believing completions were broken when the request
+        // had simply run out of time on a cold CLI.
+        if (!result.HasText)
         {
-            SetStatus("Forge Pilot: no suggestion.");
+            SetStatus(result.Status switch
+            {
+                CompletionStatus.Declined =>
+                    "Forge Pilot: no suggestion — Claude had nothing to add here.",
+                CompletionStatus.TimedOut =>
+                    "Forge Pilot: Claude ran out of time. The CLI may still be starting up — try again in a moment.",
+                CompletionStatus.Failed =>
+                    "Forge Pilot: the Claude Code CLI failed. Check that it is installed and signed in.",
+                CompletionStatus.Busy =>
+                    "Forge Pilot: a completion is already running.",
+                CompletionStatus.Cancelled =>
+                    "Forge Pilot: completion cancelled.",
+                _ => "Forge Pilot: no suggestion.",
+            });
             return;
         }
+
+        var completion = result.Text;
 
         var buffer = view.TextBuffer;
         if (buffer.CurrentSnapshot.Version.VersionNumber != requestedVersion)
@@ -194,6 +212,10 @@ public class RequestCompletionCommand : Command
 
         var (requests, hits) = CompletionServiceHost.GetUsage();
         SetStatus($"Forge Pilot: inserted a suggestion ({requests} requests, {hits} from cache this session).");
+
+        // The provider recycles its process every 20 turns. Re-warm now rather
+        // than letting the next request the user waits on pay for the restart.
+        CompletionServiceHost.WarmUpIfRecycled();
     }
 
     /// <summary>

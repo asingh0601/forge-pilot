@@ -21,7 +21,7 @@ public sealed class CachingCompletionService
     private readonly int _capacity;
 
     private readonly object _gate = new();
-    private readonly Dictionary<string, string?> _cache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CompletionResult> _cache = new(StringComparer.Ordinal);
     private readonly LinkedList<string> _recency = new();
 
     /// <summary>Requests actually sent to the provider this session.</summary>
@@ -38,7 +38,8 @@ public sealed class CachingCompletionService
 
     public bool IsConfigured => _inner.IsConfigured;
 
-    public async Task<string?> CompleteAsync(CompletionContext context, CancellationToken cancellationToken)
+    public async Task<CompletionResult> CompleteAsync(
+        CompletionContext context, CancellationToken cancellationToken)
     {
         var key = context.CacheKey;
 
@@ -54,9 +55,32 @@ public sealed class CachingCompletionService
 
         var result = await _inner.CompleteAsync(context, cancellationToken).ConfigureAwait(false);
 
-        // Don't cache cancellations: the user simply kept typing, and storing
-        // null here would suppress a real suggestion for that context forever.
-        if (cancellationToken.IsCancellationRequested) return null;
+        // The caller gave up while the request was in flight - the user kept
+        // typing. Report that rather than a suggestion they have already typed
+        // past, and remember nothing.
+        if (cancellationToken.IsCancellationRequested)
+        {
+            lock (_gate) { RequestCount++; }
+            return CompletionResult.Cancelled();
+        }
+
+        // Only outcomes that describe the caret are remembered.
+        //
+        // This used to store whatever came back, guarded by a check on the
+        // caller's token alone. That check cannot see the provider's own
+        // request timeout, which is a linked source the provider catches
+        // internally before returning an ordinary null - so a timed-out
+        // request was cached as "nothing to suggest here", and every later
+        // request at that caret returned empty instantly from cache. A slow
+        // completion became a permanently empty one.
+        //
+        // A decline is still cached: the model looked and had nothing to add,
+        // and it will say the same next time.
+        if (!result.IsCacheable)
+        {
+            lock (_gate) { RequestCount++; }
+            return result;
+        }
 
         lock (_gate)
         {
@@ -65,6 +89,27 @@ public sealed class CachingCompletionService
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Pays the provider's start-up cost in the background. Safe to call more
+    /// than once; the provider decides whether anything is needed.
+    /// </summary>
+    public Task WarmUpAsync(CancellationToken cancellationToken) =>
+        _inner.WarmUpAsync(cancellationToken);
+
+    /// <summary>Forgets one context, so the next request at it asks again.</summary>
+    public void Invalidate(CompletionContext context)
+    {
+        lock (_gate)
+        {
+            var key = context.CacheKey;
+            if (_cache.Remove(key))
+            {
+                var node = _recency.Find(key);
+                if (node is not null) _recency.Remove(node);
+            }
+        }
     }
 
     /// <summary>
@@ -77,7 +122,7 @@ public sealed class CachingCompletionService
         !string.IsNullOrEmpty(typed) &&
         activeSuggestion.StartsWith(typed, StringComparison.Ordinal);
 
-    private void Store(string key, string? value)
+    private void Store(string key, CompletionResult value)
     {
         if (_cache.ContainsKey(key))
         {

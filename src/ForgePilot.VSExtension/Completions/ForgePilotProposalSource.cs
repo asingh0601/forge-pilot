@@ -96,13 +96,13 @@ internal sealed class ForgePilotProposalSource : ProposalSourceBase
                 .CompleteAsync(context, linked.Token)
                 .ConfigureAwait(false);
 
-            if (string.IsNullOrEmpty(completion) || linked.IsCancellationRequested) return null;
+            if (!completion.HasText || linked.IsCancellationRequested) return null;
 
             // The snapshot may have moved on while the request was in flight;
             // applying an edit against a stale snapshot throws.
             if (caret.Position.Snapshot != _view.TextSnapshot) return null;
 
-            return BuildProposal(caret, completionState, completion!);
+            return BuildProposal(caret, completionState, completion.Text!);
         }
         catch (OperationCanceledException)
         {
