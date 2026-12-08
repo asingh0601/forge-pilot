@@ -59,6 +59,11 @@
                       Padding="14,12,14,12">
             <StackPanel>
 
+                <!-- ── Account ────────────────────────────────────────────── -->
+                <TextBlock Text="{Binding AccountDisplay}" FontSize="12" FontWeight="SemiBold"
+                           Margin="0,0,0,10" TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource FpFaint}"/>
+
                 <!-- ── Connectors ─────────────────────────────────────────── -->
                 <TextBlock Text="MCP SERVERS" Style="{StaticResource SectionHeader}"/>
 

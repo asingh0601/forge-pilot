@@ -72,6 +72,13 @@ public partial class SessionInfoViewModel : ObservableObject
     [ObservableProperty]
     private bool _isEnvironmentKnown;
 
+    /// <summary>"Signed in as …", "Not signed in", or empty while unknown.</summary>
+    [ObservableProperty]
+    private string _accountDisplay = "";
+
+    [ObservableProperty]
+    private bool _isSignedIn;
+
     [ObservableProperty]
     private string _connectorSummary = "";
 
@@ -165,6 +172,13 @@ public partial class SessionInfoViewModel : ObservableObject
         // not the second, which is exactly the case someone is trying to
         // diagnose when they open it.
         var assets = await DiscoverAssetsAsync().ConfigureAwait(true);
+
+        if (_chatService is not null)
+        {
+            var account = await _chatService.GetAuthStatusAsync().ConfigureAwait(true);
+            IsSignedIn = !string.IsNullOrEmpty(account);
+            AccountDisplay = account is null ? "" : IsSignedIn ? "Signed in as " + account : "Not signed in";
+        }
 
         ApplyEnvironment(_chatService?.GetEnvironment(), assets);
         ApplyPlugins(assets);

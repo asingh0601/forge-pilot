@@ -1181,6 +1181,45 @@ public sealed class ClaudeCliChatService : IChatService, IDisposable
 
     public event Action<string?>? LoginRequired;
 
+    public async Task<string?> GetAuthStatusAsync()
+    {
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = $"/C \"\"{_options.ClaudeCliPath}\" auth status\"",
+                WorkingDirectory = _options.WorkingDirectory,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            using var p = Process.Start(psi);
+            if (p is null) return null;
+            var outTask = p.StandardOutput.ReadToEndAsync();
+            var exited = await Task.Run(() => p.WaitForExit(15000)).ConfigureAwait(false);
+            if (!exited) { try { p.Kill(); } catch { } return null; }
+            var text = await outTask.ConfigureAwait(false);
+            var start = text.IndexOf('{');
+            if (start < 0) return p.ExitCode == 0 ? null : "";
+            using var doc = JsonDocument.Parse(text.Substring(start));
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("loggedIn", out var li) || li.ValueKind != JsonValueKind.True)
+                return "";
+            foreach (var key in new[] { "email", "authMethod" })
+                if (root.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(v.GetString()))
+                    return v.GetString();
+            return "Signed in";
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "[ClaudeCli] auth status failed");
+            return null;
+        }
+    }
+
     public void LaunchLogin()
     {
         // Tear down the long-running CLI process so the next SendMessageAsync

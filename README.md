@@ -184,3 +184,4 @@ MIT — see [LICENSE](LICENSE). Original copyright belongs to the upstream VsAge
 
 - [VsAgentic](https://github.com/adospace/vs-agentic) by Adolfo Marinucci — the extension this is forked from.
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code) by Anthropic — the CLI that does the actual work, and the UI this fork imitates.
+- Built by Abhishek Singh — [aitranslate.in](https://aitranslate.in) and [coderabhi.in](https://coderabhi.in).

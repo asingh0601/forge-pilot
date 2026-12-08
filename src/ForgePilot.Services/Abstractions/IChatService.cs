@@ -106,4 +106,11 @@ public interface IChatService
     /// new credentials.
     /// </summary>
     void LaunchLogin();
+
+    /// <summary>
+    /// Asks the CLI whether it is signed in (<c>claude auth status</c>). Returns
+    /// the account label (e-mail, else the login method) when signed in, an empty
+    /// string when not, and null when the CLI could not be asked.
+    /// </summary>
+    Task<string?> GetAuthStatusAsync();
 }

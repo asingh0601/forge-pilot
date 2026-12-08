@@ -94,4 +94,6 @@ Forge Pilot is a fork of **[VsAgentic](https://github.com/adospace/vs-agentic)**
 
 **Not affiliated with, endorsed by, or supported by Anthropic.** Claude and Claude Code are products of Anthropic.
 
+Built by Abhishek Singh · [aitranslate.in](https://aitranslate.in) · [coderabhi.in](https://coderabhi.in)
+
 MIT licensed · [Source](https://github.com/asingh0601/forge-pilot) · [Report an issue](https://github.com/asingh0601/forge-pilot/issues)
